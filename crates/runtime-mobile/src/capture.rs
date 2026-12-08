@@ -18,9 +18,13 @@ use phoenix_ui_mobile::{
 };
 
 static ON: AtomicBool = AtomicBool::new(false);
+/// Batches still to record after an overlay opened, so its enter and exit
+/// motion and its dismissal are kept too.
+static FOLLOW: AtomicU32 = AtomicU32::new(0);
+const AFTER: u32 = 40;
 const FILE: &str = "captures.jsonl";
-/// A few dozen batches fit; past this, nothing more is recorded.
-const LIMIT: u64 = 4 << 20;
+/// Past this, nothing more is recorded.
+const LIMIT: u64 = 16 << 20;
 
 #[must_use]
 pub fn enabled() -> bool {
@@ -53,7 +57,12 @@ pub fn record(ops: &[Op]) {
          }
       )
    });
-   if !overlay {
+   if overlay {
+      FOLLOW.store(AFTER, Ordering::Relaxed);
+   } else if FOLLOW
+      .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1))
+      .is_err()
+   {
       return;
    }
    let Some(path) = path() else {
@@ -62,7 +71,10 @@ pub fn record(ops: &[Op]) {
    if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > LIMIT) {
       return;
    }
-   let Ok(line) = serde_json::to_string(ops) else {
+   phoenix_ui_mobile::inspect::FULL.store(true, Ordering::Relaxed);
+   let line = serde_json::to_string(ops);
+   phoenix_ui_mobile::inspect::FULL.store(false, Ordering::Relaxed);
+   let Ok(line) = line else {
       return;
    };
    match OpenOptions::new().create(true).append(true).open(&path) {
@@ -89,6 +101,7 @@ pub fn count() -> usize {
 }
 
 pub fn clear() {
+   FOLLOW.store(0, Ordering::Relaxed);
    if let Some(path) = path()
       && let Err(err) = std::fs::remove_file(&path)
       && err.kind() != std::io::ErrorKind::NotFound

@@ -2,6 +2,11 @@
 //! [`PROPS`](crate::PROPS). Motion words and worklet patches show only their
 //! size.
 
+use std::sync::atomic::{
+   AtomicBool,
+   Ordering,
+};
+
 use phoenix_wire::Value;
 use serde::{
    Serialize,
@@ -31,6 +36,14 @@ impl Serialize for ViewKind {
    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
       serializer.serialize_str(self.as_str())
    }
+}
+
+/// While set, motion words, worklets and worklet patches serialize in full,
+/// for captures of Discord's own native animations.
+pub static FULL: AtomicBool = AtomicBool::new(false);
+
+fn full() -> bool {
+   FULL.load(Ordering::Relaxed)
 }
 
 pub struct WireJson<'a>(pub &'a Value);
@@ -69,13 +82,18 @@ impl Serialize for WireJson<'_> {
          Value::Words(words) => {
             let mut map = serializer.serialize_map(Some(2))?;
             map.serialize_entry("$words", &words.len())?;
-            map.serialize_entry("head", &words[..words.len().min(16)])?;
+            let shown = if full() { words.len() } else { words.len().min(16) };
+            map.serialize_entry("head", &words[..shown])?;
             map.end()
          },
          Value::WPatch { list, set } => {
             let mut map = serializer.serialize_map(Some(2))?;
             map.serialize_entry("$wpatch", list)?;
-            map.serialize_entry("len", &set.len())?;
+            if full() {
+               map.serialize_entry("set", set)?;
+            } else {
+               map.serialize_entry("len", &set.len())?;
+            }
             map.end()
          },
       }
@@ -102,7 +120,8 @@ pub(crate) fn props<S: Serializer>(
 pub(crate) fn count<S: Serializer>(words: &[i32], serializer: S) -> Result<S::Ok, S::Error> {
    let mut map = serializer.serialize_map(Some(2))?;
    map.serialize_entry("count", &words.len())?;
-   map.serialize_entry("head", &words[..words.len().min(64)])?;
+   let shown = if full() { words.len() } else { words.len().min(64) };
+   map.serialize_entry("head", &words[..shown])?;
    map.end()
 }
 

@@ -108,6 +108,8 @@ jobs:
           if-no-files-found: error
 
   release:
+    # Only main publishes; other branches are test builds (artifacts only).
+    if: github.ref == 'refs/heads/main'
     needs: [ios, android, patcher]
     runs-on: ubuntu-latest
     steps:
