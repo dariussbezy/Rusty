@@ -29,9 +29,12 @@ use crate::settings::{
       console_sections,
       log_lines,
    },
-   pages::{
-      install_sections,
-      main_sections,
+   layout::{
+      about_sections,
+      advanced_sections,
+      browse_sections,
+      hub_sections,
+      plugins_sections,
    },
    plugin::plugin_sections,
    tree::{
@@ -253,11 +256,19 @@ impl Settings {
             | Press::RepoListed(..)
             | Press::RemoveRepo(_)
             | Press::RefreshRepos
+            | Press::AddRepo
+            | Press::RestoreRepo
             | Press::StartDiscordUpdate,
          )
          | Job::Picked(_)
          | Job::Submit(Field::Install | Field::AddRepo | Field::Setting(..)) => self.rerender_all(None),
          Job::Press(Press::OpenMain) => self.open_page(PageKind::Main),
+         Job::Press(Press::OpenAbout) => self.open_page(PageKind::About),
+         Job::Press(Press::OpenPlugins) => self.open_page(PageKind::Plugins),
+         Job::Press(Press::OpenAdvanced) => {
+            self.install_status = None;
+            self.open_page(PageKind::Advanced)
+         },
          Job::Press(Press::OpenConsole) => {
             let mut ops = self.open_page(PageKind::Console);
             ops.extend(self.log_ops());
@@ -301,12 +312,22 @@ impl Settings {
 
    fn render(&self, kind: PageKind) -> (String, Vec<Tree>) {
       match kind {
-         PageKind::Main => (TITLE.to_owned(), main_sections(&self.plugins)),
+         PageKind::Main => (TITLE.to_owned(), hub_sections(&self.plugins)),
+         PageKind::About => (TITLE.to_owned(), about_sections()),
+         PageKind::Plugins => ("Plugins".to_owned(), plugins_sections(&self.plugins)),
+         PageKind::Advanced => {
+            let draft = self.drafts.get(&Field::AddRepo).map_or("", String::as_str);
+            (
+               "Advanced".to_owned(),
+               advanced_sections(self.install_status.as_ref(), draft),
+            )
+         },
          PageKind::Console => ("Console".to_owned(), console_sections()),
          PageKind::Install => {
+            let draft = self.drafts.get(&Field::Install).map_or("", String::as_str);
             (
-               "Install plugin".to_owned(),
-               install_sections(self.install_status.as_ref(), &self.plugins),
+               "Browse Plugins".to_owned(),
+               browse_sections(self.install_status.as_ref(), &self.plugins, draft),
             )
          },
          PageKind::Code(index) => {

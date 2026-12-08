@@ -177,6 +177,9 @@ fn press(pressed: Press) {
       Press::RepoListed(repo, item) => repo_listed(repo, item),
       Press::RemoveRepo(index) => remove_repo(index),
       Press::RefreshRepos => phoenix_runtime::repos::fetch_all(true),
+      Press::AddRepo => submit(Field::AddRepo),
+      Press::RestoreRepo => restore_repo(),
+      Press::OpenAdvanced => phoenix_runtime::repos::fetch_all(false),
       Press::CheckUpdates => check_updates(),
       Press::ApplyUpdate => {
          phoenix_runtime::update::apply();
@@ -202,6 +205,8 @@ fn press(pressed: Press) {
          crate::discord_update::start();
       },
       Press::OpenMain
+      | Press::OpenAbout
+      | Press::OpenPlugins
       | Press::OpenConsole
       | Press::OpenPlugin(_)
       | Press::OpenDiscordUpdate
@@ -259,6 +264,22 @@ fn repo_listed(repo: usize, item: usize) {
    if let Some(plugin) = listed.get(item) {
       flip(plugin);
    }
+}
+
+/// Adds Sunbird Plugins back, which every install starts with.
+fn restore_repo() {
+   let sunbird = phoenix_runtime::repos::SUNBIRD_PLUGINS;
+   if phoenix_runtime::repos::list().iter().any(|repo| repo.url == sunbird) {
+      settings().install_status = Some((
+         "Sunbird Plugins is already added.".to_owned(),
+         Color::String.argb(),
+      ));
+      return;
+   }
+   settings().install_status = Some(match phoenix_runtime::repos::add(sunbird) {
+      Ok(_) => ("Added Sunbird Plugins back.".to_owned(), Color::String.argb()),
+      Err(err) => (format!("Couldn't add Sunbird Plugins: {err}"), Color::Error.argb()),
+   });
 }
 
 fn remove_repo(index: usize) {

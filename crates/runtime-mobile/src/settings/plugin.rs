@@ -5,16 +5,16 @@ use phoenix_runtime::{
    PluginInfo,
    PluginState,
 };
-use phoenix_ui_mobile::Prop;
-use phoenix_wire::Value;
-
 use crate::settings::{
    Field,
-   ICON_CONSOLE,
    ICON_PLUGIN,
-   ICON_RELOAD,
-   ICON_UNINSTALL,
    Press,
+   cards::{
+      column,
+      pill,
+      row,
+   },
+   layout::danger_pill,
    rows::{
       InputKind,
       button_row,
@@ -25,7 +25,6 @@ use crate::settings::{
       text_field,
       value_row,
    },
-   theme::Color,
    tree::Tree,
 };
 
@@ -54,42 +53,33 @@ pub fn plugin_sections(index: usize, plugin: &PluginInfo) -> Vec<Tree> {
       sections.push(section("Settings", rows));
    }
    sections.extend(fields);
-   let mut actions = vec![button_row(
-      "Edit code",
-      ICON_CONSOLE,
-      Some(Press::EditCode(index)),
-      true,
-   )];
+   // Valenced's action buttons, side by side.
+   let mut actions = vec![pill("Edit code", Press::EditCode(index))];
    if plugin.state.supported() {
-      actions.push(button_row("Reload", ICON_RELOAD, Some(Press::Reload(index)), false));
+      actions.push(pill("Reload", Press::Reload(index)));
    }
    if plugin.installed {
-      let mut uninstall = button_row(
-         "Uninstall",
-         ICON_UNINSTALL,
-         Some(Press::Uninstall(index)),
-         false,
-      );
-      // `root > row > [icon, label]`, both in the danger color.
-      if let Some(row) = uninstall.kids.first_mut() {
-         if let Some(icon) = row.kids.get_mut(0) {
-            icon.set(Prop::TINT, Some(Value::I64(Color::Error.argb())));
-         }
-         if let Some(label) = row.kids.get_mut(1) {
-            label.set(Prop::COLOR, Some(Value::I64(Color::Error.argb())));
-         }
-      }
-      actions.push(uninstall);
+      actions.push(danger_pill("Uninstall", Press::Uninstall(index)));
    }
-   sections.push(section("", actions));
-   let mut info = vec![value_row("Name", &plugin.name)];
-   for (label, value) in [
-      ("Version", &plugin.header.version),
-      ("Author", &plugin.header.author),
-   ] {
-      if let Some(value) = value {
-         info.push(value_row(label, value));
-      }
+   sections.push(column(0.0, vec![row(10.0, actions)]));
+   let repository = phoenix_runtime::repos::sources()
+      .get(&plugin.name)
+      .map(|url| phoenix_runtime::repos::label(url))
+      .unwrap_or_else(|| {
+         if plugin.installed {
+            "a file, a link or Rusty's catalog".to_owned()
+         } else {
+            "bundled with Rusty".to_owned()
+         }
+      });
+   let mut updates = vec![value_row("Repository", &repository)];
+   if let Some(version) = &plugin.header.version {
+      updates.push(value_row("Version", version));
+   }
+   sections.push(section("Updates", updates));
+   let mut info = vec![value_row("ID", &plugin.name)];
+   if let Some(author) = &plugin.header.author {
+      info.push(value_row("Author", author));
    }
    info.push(value_row("Status", status));
    let permissions = if plugin.permissions.is_empty() {
@@ -101,8 +91,8 @@ pub fn plugin_sections(index: usize, plugin: &PluginInfo) -> Vec<Tree> {
          .map(|permission| value_row(permission.label(), permission.summary()))
          .collect()
    };
+   sections.push(section("Advanced", info));
    sections.push(section("Permissions", permissions));
-   sections.push(section("Info", info));
    sections
 }
 

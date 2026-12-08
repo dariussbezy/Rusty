@@ -11,6 +11,7 @@ mod batch;
 mod cards;
 mod code;
 mod console;
+mod layout;
 mod pages;
 mod plugin;
 mod render;
@@ -77,7 +78,6 @@ const TITLE: &str = "Rusty";
 const ICON_PLUGIN: &str = "res://ic_mana_puzzle_piece_plus";
 const ICON_CHECK: &str = "res://ic_mana_checkmark_large";
 const ICON_RELOAD: &str = "res://ic_mana_puzzle_piece_retry";
-const ICON_UNINSTALL: &str = "res://ic_mana_puzzle_piece_minus";
 const ICON_CONSOLE: &str = "res://ic_mana_angle_brackets";
 const ICON_FILE: &str = "res://ic_mana_image_file_up";
 /// Plugins are named by their index in [`phoenix_runtime::plugins`] as of the
@@ -85,6 +85,14 @@ const ICON_FILE: &str = "res://ic_mana_image_file_up";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Press {
    OpenMain,
+   OpenAbout,
+   OpenPlugins,
+   /// Repositories and updates.
+   OpenAdvanced,
+   /// Adds the repository typed into [`Field::AddRepo`].
+   AddRepo,
+   /// Adds Sunbird Plugins back after the user removed it.
+   RestoreRepo,
    OpenConsole,
    OpenInstall,
    OpenPlugin(usize),
@@ -131,6 +139,9 @@ enum Press {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PageKind {
    Main,
+   About,
+   Plugins,
+   Advanced,
    Console,
    Install,
    Plugin(usize),
