@@ -39,6 +39,10 @@ use crate::settings::{
       header_gear,
       main_sections,
       plugins_sections,
+      theme_colors_sections,
+      theme_fonts_sections,
+      theme_icons_sections,
+      themes_sections,
    },
    plugin::plugin_sections,
    tree::{
@@ -260,7 +264,8 @@ impl Settings {
             | Press::CheckUpdates
             | Press::CopyId(_)
             | Press::EnterRecovery
-            | Press::CopyCaptures,
+            | Press::CopyCaptures
+            | Press::EmojiPacks,
          ) => Vec::new(),
          Job::Refresh
          | Job::Press(
@@ -268,6 +273,14 @@ impl Settings {
             | Press::Reload(_)
             | Press::ReloadAll
             | Press::ClearCaptures
+            | Press::PickColors(_)
+            | Press::PickIconPack(_)
+            | Press::RemoveIconPack(_)
+            | Press::AddIconPack
+            | Press::PickFont(_)
+            | Press::ImportFont
+            | Press::ResetThemes
+            | Press::ToggleTheming
             | Press::ApplyUpdate
             | Press::RefreshRepos
             | Press::AddRepo
@@ -275,7 +288,9 @@ impl Settings {
             | Press::StartDiscordUpdate,
          )
          | Job::Picked(_)
-         | Job::Submit(Field::Install | Field::AddRepo | Field::Setting(..)) => self.rerender_all(None),
+         | Job::Submit(Field::Install | Field::AddRepo | Field::IconPack | Field::Setting(..)) => {
+            self.rerender_all(None)
+         },
          Job::Press(Press::Show(overlay)) => {
             self.overlay = Some(overlay);
             self.rerender_all(None)
@@ -321,6 +336,10 @@ impl Settings {
          },
          Job::Press(Press::OpenMain) => self.open_fresh(PageKind::Main),
          Job::Press(Press::OpenPlugins) => self.open_fresh(PageKind::Plugins),
+         Job::Press(Press::OpenThemes) => self.open_fresh(PageKind::Themes),
+         Job::Press(Press::OpenThemeColors) => self.open_fresh(PageKind::ThemeColors),
+         Job::Press(Press::OpenThemeIcons) => self.open_fresh(PageKind::ThemeIcons),
+         Job::Press(Press::OpenThemeFonts) => self.open_fresh(PageKind::ThemeFonts),
          Job::Press(Press::OpenAdvanced) => {
             self.install_status = None;
             self.open_fresh(PageKind::Advanced)
@@ -404,6 +423,12 @@ impl Settings {
    fn render_page(&self, kind: PageKind) -> (String, Vec<Tree>) {
       match kind {
          PageKind::Main => (TITLE.to_owned(), main_sections()),
+         PageKind::Themes => ("Themes".to_owned(), themes_sections()),
+         PageKind::ThemeColors => ("Colors".to_owned(), theme_colors_sections()),
+         PageKind::ThemeIcons => {
+            ("Icons".to_owned(), theme_icons_sections(self.draft(Field::IconPack)))
+         },
+         PageKind::ThemeFonts => ("Fonts".to_owned(), theme_fonts_sections()),
          PageKind::Plugins => {
             (
                "Plugins".to_owned(),

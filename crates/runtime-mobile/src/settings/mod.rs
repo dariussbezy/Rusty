@@ -177,6 +177,24 @@ enum Press {
    ReloadAll,
    /// Records Discord's own toasts, dialogs and sheets (`crate::capture`).
    ToggleCapture,
+   OpenThemes,
+   OpenThemeColors,
+   OpenThemeIcons,
+   OpenThemeFonts,
+   /// A color theme, by its index in `crate::theming::COLOR_THEMES`.
+   PickColors(usize),
+   /// An icon pack by its index, or Discord's icons.
+   PickIconPack(Option<usize>),
+   RemoveIconPack(usize),
+   /// Adds the icon pack typed into [`Field::IconPack`].
+   AddIconPack,
+   /// Android's UI font: 0 Discord's, 1 the system's, 2 the imported one.
+   PickFont(u8),
+   ImportFont,
+   ResetThemes,
+   ToggleTheming,
+   /// Emoji packs, which Phoenix cannot draw yet.
+   EmojiPacks,
    CopyCaptures,
    ClearCaptures,
    Toggle(usize),
@@ -207,6 +225,10 @@ enum Press {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PageKind {
    Main,
+   Themes,
+   ThemeColors,
+   ThemeIcons,
+   ThemeFonts,
    Plugins,
    Advanced,
    Console,
@@ -243,6 +265,8 @@ enum Field {
    /// The Plugins and Browse pages' search bars, filtering as they change.
    SearchPlugins,
    SearchBrowse,
+   /// An icon pack's address, added on submit.
+   IconPack,
    /// A text or number setting, indexed like [`Press::Setting`].
    Setting(usize, usize),
    /// A plugin's code, by its index in [`phoenix_runtime::plugins`].
@@ -425,7 +449,8 @@ pub fn start() {
                      | Field::Install
                      | Field::AddRepo
                      | Field::SearchPlugins
-                     | Field::SearchBrowse => true,
+                     | Field::SearchBrowse
+                     | Field::IconPack => true,
                      Field::Setting(index, _) | Field::Code(index) => {
                         old.get(index)
                            .is_some_and(|name| names.get(index).is_some_and(|new| new == name))

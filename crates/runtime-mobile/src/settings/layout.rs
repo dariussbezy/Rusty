@@ -588,6 +588,12 @@ pub fn entry_section(plugins: &[PluginInfo]) -> Tree {
          &format!("{enabled} enabled"),
          Press::OpenPlugins,
       ),
+      nav_row(
+         "res://ic_mana_paint_palette",
+         "Themes",
+         crate::theming::colors().name,
+         Press::OpenThemes,
+      ),
    ])
 }
 
@@ -1078,44 +1084,163 @@ fn sheet(kids: Vec<Tree>) -> Tree {
    root
 }
 
-/// Discord's AlertModal: a centered card with a title, content and buttons.
+/// One of an alert's buttons, as Discord's own alerts draw them.
+fn alert_button(text_value: &str, variant: Variant, press: Press) -> Tree {
+   let (background, border, foreground) = match variant {
+      Variant::Primary => (4_283_983_346, 352_321_535, 4_294_967_295),
+      Variant::Destructive => (0xFFDA_373C, 352_321_535, 4_294_967_295),
+      Variant::Secondary => (530_028_447, 177_706_911, 4_294_704_123),
+   };
+   let mut label_node = label(text_value, 14.0, 600, foreground);
+   label_node.set(prop!("maxLines"), Some(Value::I32(1)));
+   let inner = node(
+      ViewKind::View,
+      vec![
+         (prop!("direction"), Value::Str("row".to_owned())),
+         (prop!("width"), Value::Str("fill".to_owned())),
+         (prop!("align"), Value::Str("center".to_owned())),
+         (prop!("justify"), Value::Str("center".to_owned())),
+      ],
+      vec![label_node],
+   );
+   let outer = node(
+      ViewKind::Stack,
+      vec![
+         (Prop::PADDING, Value::Rect([21.0, 10.0, 21.0, 10.0])),
+         (prop!("width"), Value::Str("fill".to_owned())),
+         (prop!("minHeight"), Value::F64(40.0)),
+         (prop!("background"), Value::I64(background)),
+         (prop!("activeBackground"), Value::I64(background & 0xCCFF_FFFF)),
+         (Prop::RADIUS, Value::F64(8.0)),
+         (prop!("borderColor"), Value::I64(border)),
+         (prop!("borderWidth"), Value::F64(1.0)),
+         (prop!("clip"), Value::Bool(true)),
+      ],
+      vec![inner],
+   );
+   pressable(outer, text_value, press)
+}
+
+/// Discord's own alert, as captured from Phoenix iOS ("Delete Message"): a
+/// blurred scrim that dismisses it, and a centered card up to 400 wide with
+/// the title, the content and the buttons stacked.
 fn alert(title: &str, content: Vec<Tree>, actions: Vec<Tree>) -> Tree {
-   let mut kids = vec![centered_text(title, 22.0, 700, Color::Text.argb())];
-   kids.extend(content);
-   kids.push(column(12.0, actions));
-   let card = node(
+   let mut title_node = label(title, 20.0, 600, 4_294_704_123);
+   title_node.set(Prop::ROLE, Some(text("header")));
+   let mut header_kids = vec![title_node];
+   header_kids.extend(content);
+   let header = node(
       ViewKind::View,
       vec![
          (prop!("direction"), Value::Str("column".to_owned())),
          (prop!("width"), Value::Str("fill".to_owned())),
-         (prop!("align"), Value::Str("stretch".to_owned())),
-         (prop!("background"), Value::I64(template_color(0xFF24_2429))),
-         (Prop::RADIUS, Value::F64(28.0)),
-         (Prop::PADDING, Value::Rect([24.0, 28.0, 24.0, 24.0])),
-         (Prop::GAP, Value::F64(24.0)),
+         (Prop::GAP, Value::F64(8.0)),
+         (prop!("align"), Value::Str("center".to_owned())),
       ],
-      kids,
+      header_kids,
+   );
+   let buttons = node(
+      ViewKind::View,
+      vec![
+         (prop!("direction"), Value::Str("column".to_owned())),
+         (prop!("width"), Value::Str("fill".to_owned())),
+         (Prop::GAP, Value::F64(12.0)),
+         (prop!("align"), Value::Str("stretch".to_owned())),
+      ],
+      actions,
+   );
+   let body = node(
+      ViewKind::View,
+      vec![
+         (prop!("direction"), Value::Str("column".to_owned())),
+         (Prop::PADDING, Value::Rect([24.0, 24.0, 24.0, 24.0])),
+         (prop!("width"), Value::Str("fill".to_owned())),
+         (Prop::GAP, Value::F64(24.0)),
+         (prop!("align"), Value::Str("stretch".to_owned())),
+      ],
+      vec![header, buttons],
+   );
+   let shadow = Value::Obj(vec![
+      (Prop::COLOR.key(), Value::I64(0xFF00_0000)),
+      (prop!("opacity").key(), Value::F64(0.239_215_686_917_305)),
+      (Prop::RADIUS.key(), Value::F64(32.0)),
+      (prop!("offsetX").key(), Value::F64(0.0)),
+      (prop!("offsetY").key(), Value::F64(-12.0)),
+      (prop!("elevation").key(), Value::F64(18.0)),
+      (prop!("elevationColor").key(), Value::I64(0xFF00_0000)),
+   ]);
+   let card = node(
+      ViewKind::View,
+      vec![
+         (prop!("direction"), Value::Str("column".to_owned())),
+         (Prop::PADDING, Value::Rect([1.0, 1.0, 1.0, 1.0])),
+         (prop!("width"), Value::Str("fill".to_owned())),
+         (prop!("maxWidth"), Value::F64(400.0)),
+         (prop!("align"), Value::Str("start".to_owned())),
+         (prop!("background"), Value::I64(template_color(0xFF24_2429))),
+         (Prop::RADIUS, Value::F64(24.0)),
+         (prop!("borderColor"), Value::I64(530_028_447)),
+         (prop!("borderWidth"), Value::F64(1.0)),
+         (prop!("clip"), Value::Bool(true)),
+         (prop!("shadow"), shadow),
+      ],
+      vec![body],
+   );
+   let fill = |extra: Vec<(Prop, Value)>, kids: Vec<Tree>| {
+      let mut props = vec![
+         (prop!("absolute"), Value::Bool(true)),
+         (prop!("paddingBox"), Value::Bool(true)),
+         (prop!("gravity"), Value::Str("top|start".to_owned())),
+         (prop!("width"), Value::Str("fill".to_owned())),
+         (Prop::HEIGHT, Value::Str("fill".to_owned())),
+      ];
+      props.extend(extra);
+      node(ViewKind::Stack, props, kids)
+   };
+   let blur = Value::Obj(vec![
+      (prop!("style").key(), Value::Str("default".to_owned())),
+      (prop!("theme").key(), Value::Str("dark".to_owned())),
+      (prop!("amount").key(), Value::F64(0.25)),
+      (Prop::TINT.key(), Value::I64(3_422_552_064)),
+      (prop!("fallback").key(), Value::I64(3_422_552_064)),
+   ]);
+   let scrim = pressable(
+      fill(
+         vec![(prop!("blur"), blur), (prop!("accessibilityHidden"), Value::Bool(true))],
+         Vec::new(),
+      ),
+      "Dismiss alert",
+      Press::CloseOverlay,
+   );
+   let content = node(
+      ViewKind::View,
+      vec![
+         (prop!("direction"), Value::Str("column".to_owned())),
+         (Prop::PADDING, Value::Rect([16.0, 75.0, 16.0, 75.0])),
+         (prop!("absolute"), Value::Bool(true)),
+         (prop!("paddingBox"), Value::Bool(true)),
+         (prop!("gravity"), Value::Str("top|start".to_owned())),
+         (prop!("width"), Value::Str("fill".to_owned())),
+         (Prop::HEIGHT, Value::Str("fill".to_owned())),
+         (prop!("align"), Value::Str("center".to_owned())),
+         (prop!("justify"), Value::Str("center".to_owned())),
+      ],
+      vec![card],
    );
    let mut modal = node(
       ViewKind::Modal,
       vec![
-         (prop!("dismissible"), Value::Bool(true)),
-         (prop!("scrim"), Value::Bool(true)),
-         (prop!("scrimColor"), Value::I64(0xFF00_0000)),
-         (prop!("scrimOpacity"), Value::F64(0.7)),
+         (prop!("readerLock"), Value::Str("reader".to_owned())),
+         (prop!("chrome"), Value::Str("guest".to_owned())),
          (Prop::ON, Value::Arr(vec![text("dismiss")])),
       ],
       vec![node(
-         ViewKind::View,
+         ViewKind::Stack,
          vec![
-            (prop!("direction"), Value::Str("column".to_owned())),
             (prop!("width"), Value::Str("fill".to_owned())),
             (Prop::HEIGHT, Value::Str("fill".to_owned())),
-            (prop!("align"), Value::Str("stretch".to_owned())),
-            (prop!("justify"), Value::Str("center".to_owned())),
-            (Prop::PADDING, Value::Rect([20.0, 0.0, 20.0, 0.0])),
          ],
-         vec![card],
+         vec![fill(Vec::new(), vec![scrim]), content],
       )],
    );
    modal.press = Some(Press::CloseOverlay);
@@ -1123,7 +1248,7 @@ fn alert(title: &str, content: Vec<Tree>, actions: Vec<Tree>) -> Tree {
 }
 
 fn confirm_text(lead: &str, strong: &str, tail: &str) -> Tree {
-   centered_text(&format!("{lead}{strong}{tail}"), 16.0, 500, Color::Text.argb())
+   centered_text(&format!("{lead}{strong}{tail}"), 16.0, 500, 4_293_914_609)
 }
 
 fn sheet_title(title: &str) -> Tree {
@@ -1426,14 +1551,12 @@ fn install_alert(listing: Listing) -> Option<Tree> {
       Some(Value::I64(template_color(0xFF2B_2B31))),
    );
    Some(alert(&format!("Install {name}?"), vec![card], vec![
-      button(
+      alert_button(
          "Install",
-         None,
          Variant::Primary,
-         true,
          Press::Confirm(Overlay::ConfirmInstall(listing)),
       ),
-      button("Cancel", None, Variant::Secondary, true, Press::CloseOverlay),
+      alert_button("Cancel", Variant::Secondary, Press::CloseOverlay),
    ]))
 }
 
@@ -1499,14 +1622,8 @@ pub fn overlay(overlay: Overlay, plugins: &[PluginInfo], filters: &Filters) -> O
                &format!("Uninstall {name}?"),
                vec![confirm_text("Are you sure you want to uninstall ", &name, "?")],
                vec![
-                  button(
-                     "Uninstall",
-                     None,
-                     Variant::Destructive,
-                     true,
-                     Press::Confirm(overlay),
-                  ),
-                  button("Cancel", None, Variant::Secondary, true, Press::CloseOverlay),
+                  alert_button("Uninstall", Variant::Destructive, Press::Confirm(overlay)),
+                  alert_button("Cancel", Variant::Secondary, Press::CloseOverlay),
                ],
             )
          })
@@ -1522,8 +1639,8 @@ pub fn overlay(overlay: Overlay, plugins: &[PluginInfo], filters: &Filters) -> O
                   " saved and restarts it. This can't be undone.",
                )],
                vec![
-                  button("Clear", None, Variant::Destructive, true, Press::Confirm(overlay)),
-                  button("Cancel", None, Variant::Secondary, true, Press::CloseOverlay),
+                  alert_button("Clear", Variant::Destructive, Press::Confirm(overlay)),
+                  alert_button("Cancel", Variant::Secondary, Press::CloseOverlay),
                ],
             )
          })
@@ -1538,8 +1655,8 @@ pub fn overlay(overlay: Overlay, plugins: &[PluginInfo], filters: &Filters) -> O
                   " stay installed but won't update.",
                )],
                vec![
-                  button("Remove", None, Variant::Destructive, true, Press::Confirm(overlay)),
-                  button("Cancel", None, Variant::Secondary, true, Press::CloseOverlay),
+                  alert_button("Remove", Variant::Destructive, Press::Confirm(overlay)),
+                  alert_button("Cancel", Variant::Secondary, Press::CloseOverlay),
                ],
             )
          })
@@ -1587,4 +1704,247 @@ pub fn header_gear() -> Tree {
       "Advanced",
       Press::OpenAdvanced,
    )
+}
+
+// ---------------------------------------------------------------------------
+// Themes, like Valenced's: Colors, Fonts, Icons and Emojis.
+
+const ICON_DISCORD: &str = "res://discord_logo";
+const ICON_PALETTE: &str = "res://ic_mana_paint_palette";
+const ICON_CHEVRON: &str = "res://ic_mana_chevron_small_right";
+
+fn dot(color: u32) -> Tree {
+   node(
+      ViewKind::View,
+      vec![
+         (prop!("width"), Value::F64(22.0)),
+         (Prop::HEIGHT, Value::F64(22.0)),
+         (Prop::RADIUS, Value::F64(11.0)),
+         (prop!("background"), Value::I64(i64::from(color))),
+         (prop!("borderColor"), Value::I64(template_color(TRACK))),
+         (prop!("borderWidth"), Value::F64(1.0)),
+      ],
+      Vec::new(),
+   )
+}
+
+fn dots(colors: [u32; 5]) -> Tree {
+   inline(4.0, colors.into_iter().map(dot).collect())
+}
+
+/// One of the Themes page's four cards.
+fn theme_card(icon_uri: &str, part: &str, name: &str, preview: Option<Tree>, press: Press) -> Tree {
+   let mut kids = vec![
+      row(0.0, vec![
+         icon(icon_uri, 32.0, Color::Text.argb()),
+         grow(spacer(0.0)),
+         icon(ICON_CHEVRON, 20.0, Color::Muted.argb()),
+      ]),
+      spacer_block(14.0),
+      label(part, 15.0, 500, Color::Muted.argb()),
+      label(name, 22.0, 700, Color::Text.argb()),
+   ];
+   kids.extend(preview);
+   let mut card = surface(kids, 16.0, 4.0, 18.0);
+   card.set(prop!("width"), None);
+   card.set(prop!("flex"), Some(Value::F64(1.0)));
+   pressable(card, part, press)
+}
+
+pub fn themes_sections() -> Vec<Tree> {
+   let colors = crate::theming::colors();
+   let pack = crate::theming::icon_pack()
+      .and_then(|index| crate::theming::icon_packs().into_iter().nth(index));
+   let colors_card = theme_card(
+      if colors.id == "discord" { ICON_DISCORD } else { ICON_PALETTE },
+      "Colors",
+      colors.name,
+      Some(padded(dots(colors.dots), [0.0, 6.0, 0.0, 0.0])),
+      Press::OpenThemeColors,
+   );
+   let fonts_card = theme_card(
+      ICON_DISCORD,
+      "Fonts",
+      "Discord",
+      None,
+      Press::OpenThemeFonts,
+   );
+   let icons_card = theme_card(
+      if pack.is_some() { ICON_PALETTE } else { ICON_DISCORD },
+      "Icons",
+      pack.as_ref().map_or("Discord", |pack| pack.name.as_str()),
+      Some(padded(
+         inline(10.0, vec![
+            icon("res://ic_mana_home", 22.0, Color::Text.argb()),
+            icon("res://ic_mana_chat", 22.0, Color::Text.argb()),
+            icon("res://ic_mana_bell", 22.0, Color::Text.argb()),
+            icon("res://ic_mana_user", 22.0, Color::Text.argb()),
+            icon(ICON_SETTINGS, 22.0, Color::Text.argb()),
+         ]),
+         [0.0, 6.0, 0.0, 0.0],
+      )),
+      Press::OpenThemeIcons,
+   );
+   let emojis_card = theme_card(ICON_DISCORD, "Emojis", "Discord", None, Press::EmojiPacks);
+   let disabled = crate::theming::disabled();
+   let mut sections = vec![
+      column(14.0, vec![
+         row(14.0, vec![colors_card, fonts_card]),
+         row(14.0, vec![icons_card, emojis_card]),
+      ]),
+      text_fill(
+         "Themes change Discord's colors, icons and font. They apply as Discord redraws its \
+          screens; restart Discord to apply them everywhere.",
+         16.0,
+         400,
+         Color::Muted.argb(),
+      ),
+      button("Reset", Some(ICON_RELOAD), Variant::Secondary, true, Press::ResetThemes),
+   ];
+   sections.push(section("", vec![if disabled {
+      table_row(
+         Some(ICON_PALETTE),
+         "Enable theming",
+         Some("Turn your theme and icon pack back on."),
+         None,
+         Some(Press::ToggleTheming),
+      )
+   } else {
+      danger_row(
+         ICON_SHIELD,
+         "Disable all theming features",
+         Some("You can turn theming back on here later."),
+         Press::ToggleTheming,
+      )
+   }]));
+   sections
+}
+
+pub fn theme_colors_sections() -> Vec<Tree> {
+   let current = crate::theming::colors().id;
+   let cards = crate::theming::COLOR_THEMES
+      .iter()
+      .enumerate()
+      .map(|(index, theme)| {
+         let card = surface(
+            vec![row(12.0, vec![
+               grow(column(6.0, vec![
+                  label(theme.name, 18.0, 600, Color::Text.argb()),
+                  text_fill(theme.description, 15.0, 400, Color::Muted.argb()),
+                  dots(theme.dots),
+               ])),
+               radio(theme.id == current),
+            ])],
+            16.0,
+            8.0,
+            16.0,
+         );
+         pressable(card, theme.name, Press::PickColors(index))
+      })
+      .collect();
+   vec![card_list("", cards)]
+}
+
+pub fn theme_icons_sections(draft: &str) -> Vec<Tree> {
+   let current = crate::theming::icon_pack();
+   let mut rows = vec![table_row(
+      Some(ICON_DISCORD),
+      "Discord",
+      Some("Discord's own icons."),
+      Some(radio(current.is_none())),
+      Some(Press::PickIconPack(None)),
+   )];
+   for (index, pack) in crate::theming::icon_packs().iter().enumerate() {
+      let trailing = inline(10.0, vec![
+         icon_button(
+            ICON_TRASH,
+            "Remove icon pack",
+            Variant::Secondary,
+            36.0,
+            false,
+            Press::RemoveIconPack(index),
+         ),
+         radio(current == Some(index)),
+      ]);
+      let mut pack_row = table_row(
+         Some(ICON_PALETTE),
+         &pack.name,
+         Some(&*format!("{} icons", pack.icons.len())),
+         None,
+         Some(Press::PickIconPack(Some(index))),
+      );
+      if let Some(inner) = pack_row.kids.first_mut() {
+         inner.kids.push(trailing);
+      }
+      rows.push(pack_row);
+   }
+   let mut add = button("Add icon pack", None, Variant::Primary, true, Press::AddIconPack);
+   if draft.trim().is_empty() {
+      add.set(prop!("opacity"), Some(Value::F64(0.5)));
+   }
+   vec![
+      column(12.0, vec![
+         header("Icon pack URL"),
+         text_field(
+            Field::IconPack,
+            None,
+            "https://example.com/icons.json",
+            draft,
+            InputKind::Text,
+         ),
+         add,
+      ]),
+      section("Icon packs", rows),
+      text_fill(
+         "An icon pack is a JSON file with a \"name\" and \"icons\", which maps Discord's icon \
+          names (like ic_mana_home) to https PNG images.",
+         14.0,
+         400,
+         Color::Muted.argb(),
+      ),
+   ]
+}
+
+pub fn theme_fonts_sections() -> Vec<Tree> {
+   if cfg!(target_os = "ios") {
+      return vec![section("Fonts", vec![table_row(
+         Some(ICON_INFO),
+         "Discord",
+         Some("Phoenix on iOS draws text with Discord's bundled fonts; Rusty can't change them yet."),
+         Some(radio(true)),
+         None,
+      )])];
+   }
+   vec![
+      section("Fonts", vec![
+         table_row(
+            Some(ICON_DISCORD),
+            "Discord",
+            Some("gg sans"),
+            Some(radio(crate::theming::font() == 0)),
+            Some(Press::PickFont(0)),
+         ),
+         table_row(
+            Some(ICON_PALETTE),
+            "System",
+            Some("Your phone's font"),
+            Some(radio(crate::theming::font() == 1)),
+            Some(Press::PickFont(1)),
+         ),
+         table_row(
+            Some(ICON_FILE),
+            "Imported",
+            Some("The last font file you imported"),
+            Some(radio(crate::theming::font() == 2)),
+            Some(Press::PickFont(2)),
+         ),
+      ]),
+      section("", vec![table_row(
+         Some(ICON_FILE),
+         "Import a font file",
+         Some("A .ttf or .otf file. Fonts apply after Discord restarts."),
+         None,
+         Some(Press::ImportFont),
+      )]),
+   ]
 }

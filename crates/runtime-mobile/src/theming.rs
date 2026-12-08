@@ -1,0 +1,490 @@
+//! Rusty's theme engine. Phoenix draws everything from UI-op batches, so a
+//! theme recolors the colors in every batch before Phoenix sees it, and an
+//! icon pack swaps the `res://` icons for its own images. Screens already on
+//! screen change as Phoenix redraws them; a restart applies a theme
+//! everywhere.
+
+use std::{
+   collections::HashMap,
+   path::PathBuf,
+   sync::{
+      Mutex,
+      PoisonError,
+      atomic::{
+         AtomicBool,
+         Ordering,
+      },
+   },
+};
+
+use phoenix_ui_mobile::{
+   Op,
+   Prop,
+   prop,
+};
+use phoenix_wire::{
+   Key,
+   Value,
+};
+
+const FILE: &str = "themes.json";
+/// Icon packs list a few hundred icons, so anything far larger is a wrong URL.
+const PACK_LIMIT: usize = 1 << 20;
+
+/// A built-in color theme: neutral grays take its hue, Discord's blurple its
+/// accent.
+pub struct ColorTheme {
+   pub id:          &'static str,
+   pub name:        &'static str,
+   pub description: &'static str,
+   /// Hue in degrees and saturation of its surfaces, `None` to keep grays.
+   tint:            Option<(f32, f32)>,
+   /// How dark surfaces become, 1 keeps them.
+   darken:          f32,
+   accent:          Option<u32>,
+   /// Accent, darkest, dark, text and link, for the theme's preview dots.
+   pub dots:        [u32; 5],
+}
+
+pub static COLOR_THEMES: &[ColorTheme] = &[
+   ColorTheme {
+      id:          "discord",
+      name:        "Discord",
+      description: "Default Discord colors.",
+      tint:        None,
+      darken:      1.0,
+      accent:      None,
+      dots:        [0xFF58_65F2, 0xFF1E_1F22, 0xFF2B_2D31, 0xFFFF_FFFF, 0xFF5C_9DEA],
+   },
+   ColorTheme {
+      id:          "midnight",
+      name:        "Midnight",
+      description: "Navy surfaces and blue accents, after Midnight by refact0r.",
+      tint:        Some((225.0, 0.45)),
+      darken:      0.85,
+      accent:      Some(0xFF5B_8DEF),
+      dots:        [0xFF5B_8DEF, 0xFF0D_1220, 0xFF16_1D33, 0xFFF2_F4FF, 0xFF7A_A7FF],
+   },
+   ColorTheme {
+      id:          "amoled",
+      name:        "AMOLED",
+      description: "True black surfaces for OLED screens.",
+      tint:        Some((0.0, 0.0)),
+      darken:      0.3,
+      accent:      None,
+      dots:        [0xFF58_65F2, 0xFF00_0000, 0xFF0D_0D0D, 0xFFFF_FFFF, 0xFF5C_9DEA],
+   },
+   ColorTheme {
+      id:          "crimson",
+      name:        "Crimson",
+      description: "Deep red surfaces and a rose accent.",
+      tint:        Some((350.0, 0.35)),
+      darken:      0.85,
+      accent:      Some(0xFFE0_475B),
+      dots:        [0xFFE0_475B, 0xFF1F_0D11, 0xFF2E_161B, 0xFFFF_F0F2, 0xFFFF_7A8A],
+   },
+   ColorTheme {
+      id:          "forest",
+      name:        "Forest",
+      description: "Green surfaces and a leaf accent.",
+      tint:        Some((150.0, 0.3)),
+      darken:      0.85,
+      accent:      Some(0xFF3B_A55C),
+      dots:        [0xFF3B_A55C, 0xFF0D_1A13, 0xFF15_261C, 0xFFF0_FFF5, 0xFF6F_D894],
+   },
+   ColorTheme {
+      id:          "dracula",
+      name:        "Dracula",
+      description: "Purple-gray surfaces and a violet accent.",
+      tint:        Some((260.0, 0.25)),
+      darken:      0.9,
+      accent:      Some(0xFFBD_93F9),
+      dots:        [0xFFBD_93F9, 0xFF1E_1B29, 0xFF28_2A36, 0xFFF8_F8F2, 0xFF8B_E9FD],
+   },
+];
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct IconPack {
+   pub name:  String,
+   pub url:   String,
+   pub icons: HashMap<String, String>,
+}
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Config {
+   #[serde(default)]
+   colors:    String,
+   #[serde(default)]
+   disabled:  bool,
+   #[serde(default)]
+   packs:     Vec<IconPack>,
+   #[serde(default)]
+   icon_pack: Option<usize>,
+   /// Android's UI font: 0 Discord's, 1 the system's, 2 the imported one.
+   #[serde(default)]
+   font:      u8,
+}
+
+static CONFIG: Mutex<Option<Config>> = Mutex::new(None);
+/// Whether batches need recoloring, read on every batch without a lock.
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+static CACHE: Mutex<Option<HashMap<u32, u32>>> = Mutex::new(None);
+
+fn path() -> Option<PathBuf> {
+   phoenix_runtime::state().map(|state| state.home.join(FILE))
+}
+
+fn with_config<T>(f: impl FnOnce(&mut Config) -> T) -> T {
+   let mut guard = CONFIG.lock().unwrap_or_else(PoisonError::into_inner);
+   let config = guard.get_or_insert_with(|| {
+      path()
+         .and_then(|path| std::fs::read(path).ok())
+         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+         .unwrap_or_default()
+   });
+   f(config)
+}
+
+fn changed() {
+   with_config(|config| {
+      if let Some(path) = path()
+         && let Ok(bytes) = serde_json::to_vec_pretty(config)
+         && let Err(err) = std::fs::write(&path, bytes)
+      {
+         log::warn!("themes: {}: {err}", path.display());
+      }
+      let colors = !config.colors.is_empty() && config.colors != "discord";
+      ACTIVE.store(
+         !config.disabled && (colors || config.icon_pack.is_some()),
+         Ordering::Release,
+      );
+   });
+   *CACHE.lock().unwrap_or_else(PoisonError::into_inner) = None;
+   phoenix_runtime::refresh_settings();
+}
+
+/// Reads the saved choices once the runtime started, and puts back the font,
+/// which Android's font cache forgets on every start.
+pub fn load() {
+   with_config(|_| {});
+   changed();
+   #[cfg(target_os = "android")]
+   {
+      let font = font();
+      if font != 0 && !disabled() {
+         let face = if font == 1 {
+            crate::fonts::Face::System
+         } else {
+            crate::fonts::Face::Imported
+         };
+         if let Err(err) = crate::fonts::apply("rusty", face) {
+            log::warn!("themes: font: {err}");
+         }
+      }
+   }
+}
+
+#[must_use]
+pub fn font() -> u8 {
+   with_config(|config| config.font)
+}
+
+pub fn set_font(font: u8) {
+   with_config(|config| config.font = font);
+   changed();
+}
+
+#[must_use]
+pub fn active() -> bool {
+   ACTIVE.load(Ordering::Acquire)
+}
+
+#[must_use]
+pub fn colors() -> &'static ColorTheme {
+   with_config(|config| {
+      COLOR_THEMES
+         .iter()
+         .find(|theme| theme.id == config.colors)
+         .unwrap_or(&COLOR_THEMES[0])
+   })
+}
+
+pub fn set_colors(id: &str) {
+   with_config(|config| config.colors = id.to_owned());
+   changed();
+}
+
+#[must_use]
+pub fn disabled() -> bool {
+   with_config(|config| config.disabled)
+}
+
+pub fn set_disabled(disabled: bool) {
+   with_config(|config| config.disabled = disabled);
+   changed();
+}
+
+/// Back to Discord's colors and icons, keeping the installed packs.
+pub fn reset() {
+   with_config(|config| {
+      config.colors = String::new();
+      config.icon_pack = None;
+   });
+   changed();
+}
+
+#[must_use]
+pub fn icon_packs() -> Vec<IconPack> {
+   with_config(|config| config.packs.clone())
+}
+
+#[must_use]
+pub fn icon_pack() -> Option<usize> {
+   with_config(|config| config.icon_pack)
+}
+
+pub fn set_icon_pack(index: Option<usize>) {
+   with_config(|config| config.icon_pack = index);
+   changed();
+}
+
+pub fn remove_icon_pack(index: usize) {
+   with_config(|config| {
+      if index < config.packs.len() {
+         config.packs.remove(index);
+      }
+      config.icon_pack = match config.icon_pack {
+         Some(current) if current == index => None,
+         Some(current) if current > index => Some(current - 1),
+         other => other,
+      };
+   });
+   changed();
+}
+
+#[derive(serde::Deserialize)]
+struct PackFile {
+   name:  String,
+   icons: HashMap<String, String>,
+}
+
+/// Downloads the icon pack at `url`, a JSON object with a `name` and `icons`
+/// mapping Phoenix icon names (`ic_mana_home`) to https images, and selects
+/// it. Call it off Discord's UI thread.
+pub fn add_icon_pack(url: &str) -> Result<String, String> {
+   let url = url.trim();
+   if !url.starts_with("https://") {
+      return Err("give an https:// link to an icon pack".to_owned());
+   }
+   let body = phoenix_runtime::fetch::get(url).map_err(|err| err.to_string())?;
+   if body.len() > PACK_LIMIT {
+      return Err("the icon pack is too large".to_owned());
+   }
+   let file =
+      serde_json::from_slice::<PackFile>(&body).map_err(|err| format!("not an icon pack: {err}"))?;
+   let icons = file
+      .icons
+      .into_iter()
+      .filter(|(name, image)| !name.is_empty() && image.starts_with("https://"))
+      .map(|(name, image)| (name.trim_start_matches("res://").to_owned(), image))
+      .collect::<HashMap<_, _>>();
+   if icons.is_empty() {
+      return Err("the icon pack lists no https images".to_owned());
+   }
+   let name = file.name;
+   with_config(|config| {
+      config.packs.retain(|pack| pack.url != url);
+      config.packs.push(IconPack {
+         name: name.clone(),
+         url: url.to_owned(),
+         icons,
+      });
+      config.icon_pack = Some(config.packs.len() - 1);
+   });
+   changed();
+   Ok(name)
+}
+
+// ---------------------------------------------------------------------------
+// Recoloring.
+
+fn to_hsl(rgb: u32) -> (f32, f32, f32) {
+   #[expect(clippy::cast_precision_loss, reason = "channels are 8-bit")]
+   let channel = |shift: u32| ((rgb >> shift) & 0xFF) as f32 / 255.0;
+   let (r, g, b) = (channel(16), channel(8), channel(0));
+   let max = r.max(g).max(b);
+   let min = r.min(g).min(b);
+   let l = (max + min) / 2.0;
+   if (max - min).abs() < f32::EPSILON {
+      return (0.0, 0.0, l);
+   }
+   let d = max - min;
+   let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+   let h = if (max - r).abs() < f32::EPSILON {
+      (g - b) / d + if g < b { 6.0 } else { 0.0 }
+   } else if (max - g).abs() < f32::EPSILON {
+      (b - r) / d + 2.0
+   } else {
+      (r - g) / d + 4.0
+   };
+   (h * 60.0, s, l)
+}
+
+fn from_hsl(h: f32, s: f32, l: f32) -> u32 {
+   let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+   let hp = (h.rem_euclid(360.0)) / 60.0;
+   let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
+   let (r, g, b) = match hp {
+      h if h < 1.0 => (c, x, 0.0),
+      h if h < 2.0 => (x, c, 0.0),
+      h if h < 3.0 => (0.0, c, x),
+      h if h < 4.0 => (0.0, x, c),
+      h if h < 5.0 => (x, 0.0, c),
+      _ => (c, 0.0, x),
+   };
+   let m = l - c / 2.0;
+   #[expect(
+      clippy::cast_possible_truncation,
+      clippy::cast_sign_loss,
+      reason = "clamped to 0..=255"
+   )]
+   let byte = |v: f32| ((v + m).clamp(0.0, 1.0) * 255.0).round() as u32;
+   (byte(r) << 16) | (byte(g) << 8) | byte(b)
+}
+
+fn transform(theme: &ColorTheme, argb: u32) -> u32 {
+   let alpha = argb & 0xFF00_0000;
+   let (h, s, l) = to_hsl(argb & 0x00FF_FFFF);
+   // Discord's blurple and its shades.
+   if let Some(accent) = theme.accent
+      && (220.0..=250.0).contains(&h)
+      && s > 0.45
+      && (0.35..=0.8).contains(&l)
+   {
+      return alpha | (accent & 0x00FF_FFFF);
+   }
+   let Some((hue, saturation)) = theme.tint else {
+      return argb;
+   };
+   if s > 0.15 {
+      return argb;
+   }
+   let (s, l) = if l < 0.5 {
+      (saturation, l * theme.darken)
+   } else {
+      // Text and icons keep their brightness and take only a hint of the hue.
+      (saturation * (1.0 - l) * 0.8, l)
+   };
+   alpha | from_hsl(hue, s, l)
+}
+
+fn recolor_value(theme: &ColorTheme, value: &mut Value, cache: &mut HashMap<u32, u32>) -> bool {
+   let mut recolor = |argb: u32| *cache.entry(argb).or_insert_with(|| transform(theme, argb));
+   match value {
+      Value::I64(color) => {
+         #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "ARGB")]
+         let old = *color as u32;
+         let new = recolor(old);
+         *color = i64::from(new);
+         new != old
+      },
+      Value::I32(color) => {
+         #[expect(clippy::cast_sign_loss, reason = "ARGB")]
+         let old = *color as u32;
+         let new = recolor(old);
+         #[expect(clippy::cast_possible_wrap, reason = "ARGB")]
+         let wrapped = new as i32;
+         *color = wrapped;
+         new != old
+      },
+      _ => false,
+   }
+}
+
+const COLOR_KEYS: [Prop; 15] = [
+   prop!("background"),
+   prop!("activeBackground"),
+   Prop::COLOR,
+   Prop::TINT,
+   prop!("borderColor"),
+   prop!("scrimColor"),
+   prop!("handleColor"),
+   prop!("placeholderColor"),
+   prop!("navScrimColor"),
+   prop!("elevationColor"),
+   prop!("fallback"),
+   prop!("bg"),
+   prop!("focusBorderColor"),
+   prop!("activeBorderColor"),
+   prop!("color"),
+];
+
+fn is_color(key: Key) -> bool {
+   COLOR_KEYS.iter().any(|prop| prop.key() == key)
+}
+
+/// Recolors the colors nested in shadows, blurs and text spans.
+fn recolor_nested(theme: &ColorTheme, value: &mut Value, cache: &mut HashMap<u32, u32>) -> bool {
+   match value {
+      Value::Obj(fields) => {
+         let mut changed = false;
+         for (key, field) in fields.iter_mut() {
+            changed |= if is_color(*key) {
+               recolor_value(theme, field, cache)
+            } else {
+               recolor_nested(theme, field, cache)
+            };
+         }
+         changed
+      },
+      Value::Arr(items) => {
+         let mut changed = false;
+         for item in items {
+            changed |= recolor_nested(theme, item, cache);
+         }
+         changed
+      },
+      _ => false,
+   }
+}
+
+/// Recolors `ops` for the chosen theme and swaps icons for the chosen pack.
+/// Returns whether anything changed.
+pub fn apply(ops: &mut [Op]) -> bool {
+   if !active() {
+      return false;
+   }
+   let theme = colors();
+   let pack = with_config(|config| {
+      config
+         .icon_pack
+         .and_then(|index| config.packs.get(index))
+         .map(|pack| pack.icons.clone())
+   });
+   let mut guard = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+   let cache = guard.get_or_insert_with(HashMap::new);
+   let mut changed = false;
+   for op in ops {
+      let (Op::Create { props, .. } | Op::Update { props, .. }) = op else {
+         continue;
+      };
+      for (key, value) in props.iter_mut() {
+         if *key == Prop::URI {
+            if let (Some(icons), Value::Str(uri)) = (&pack, &mut *value)
+               && let Some(name) = uri.strip_prefix("res://")
+               && let Some(image) = icons.get(name)
+            {
+               *uri = image.clone();
+               changed = true;
+            }
+         } else if theme.tint.is_some() || theme.accent.is_some() {
+            changed |= if is_color(key.key()) {
+               recolor_value(theme, value, cache)
+            } else {
+               recolor_nested(theme, value, cache)
+            };
+         }
+      }
+   }
+   changed
+}

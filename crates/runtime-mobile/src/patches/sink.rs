@@ -164,7 +164,8 @@ impl Sink for PatchSink {
       let debug = phoenix_runtime::remote::enabled();
       let has_badge_uri = memmem::find(batch, b"/badge-icons/phx_u_").is_some();
       let no_haptics = crate::bridge::haptics_disabled();
-      if !active && !GUARDING.load(Ordering::Acquire) && !has_badge_uri && !no_haptics {
+      let themed = crate::theming::active();
+      if !active && !GUARDING.load(Ordering::Acquire) && !has_badge_uri && !no_haptics && !themed {
          let root = ROOT_ID.load(Ordering::Acquire);
          if !debug && root != 0 && memmem::find(batch, &root.to_le_bytes()).is_none() {
             return Action::Pass;
@@ -199,7 +200,8 @@ impl Sink for PatchSink {
       }
       let restored = restore_originals(&mut ops)
          | (has_badge_uri && unwrap_badge_uris(&mut ops))
-         | (no_haptics && phoenix_ui_mobile::strip_haptic_props(&mut ops));
+         | (no_haptics && phoenix_ui_mobile::strip_haptic_props(&mut ops))
+         | (themed && crate::theming::apply(&mut ops));
       let rewritten = if active {
          patches().rewrite(ops, restored)
       } else {

@@ -6,6 +6,7 @@
 
 mod bridge;
 mod capture;
+mod theming;
 mod debug;
 mod discord;
 #[cfg(target_os = "android")] mod discord_update;
@@ -184,11 +185,13 @@ impl Platform for Mobile {
 
    #[cfg(target_os = "android")]
    fn before_plugins(&self, home: &Path) {
+      theming::load();
       phoenix_runtime::update::adopt_staged(home, &home.join("plugins"));
    }
 
    #[cfg(target_os = "ios")]
    fn before_plugins(&self, _home: &Path) {
+      theming::load();
       if let Some(state) = phoenix_runtime::state() {
          bridge::ios::start(&state.image);
       }

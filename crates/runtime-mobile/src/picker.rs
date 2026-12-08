@@ -38,13 +38,10 @@ pub fn toast(text: &str) -> Result<(), String> {
    reason = "the same signature as Android's, which can fail"
 )]
 pub fn toast(text: &str) -> Result<(), String> {
-   crate::patches::banners::show_banner(
+   crate::patches::banners::show_toast(
       text.to_owned(),
-      None,
-      None,
-      None,
+      Some("res://ic_mana_circle_information".to_owned()),
       TOAST_MS,
-      crate::patches::banners::BannerAction::None,
    );
    Ok(())
 }

@@ -64,6 +64,9 @@ pub struct BannerSpec {
    pub accent:      Option<i64>,
    pub duration_ms: u64,
    pub action:      BannerAction,
+   /// Drawn like Discord's own toast ("Link Copied!") instead of a
+   /// notification banner.
+   pub toast:       bool,
 }
 
 /// Shows a native Discord in-app notification banner at the top of the screen.
@@ -87,6 +90,25 @@ pub fn show_banner(
       accent,
       duration_ms,
       action,
+      toast: false,
+   }));
+   id
+}
+
+/// Shows `text` the way Discord shows its own toasts, with `icon` before it.
+pub fn show_toast(text: String, icon: Option<String>, duration_ms: u64) -> u32 {
+   static NEXT: AtomicU32 = AtomicU32::new(1 << 30);
+   let id = NEXT.fetch_add(1, Ordering::Relaxed);
+   ACTIVE.store(true, Ordering::Release);
+   queue(Job::ShowBanner(BannerSpec {
+      id,
+      title: text,
+      body: None,
+      icon,
+      accent: None,
+      duration_ms,
+      action: BannerAction::None,
+      toast: true,
    }));
    id
 }
@@ -215,7 +237,11 @@ impl Patches {
          .unwrap_or_else(|| "res://ic_mana_puzzle_piece_plus".to_owned());
       let accent = spec.accent.unwrap_or(0xFF58_65F2);
 
-      let banner = banner_view(id, announce, spec.title, spec.body, icon_uri, accent);
+      let banner = if spec.toast {
+         toast_view(spec.title, icon_uri)
+      } else {
+         banner_view(id, announce, spec.title, spec.body, icon_uri, accent)
+      };
 
       let mut all = Vec::new();
       let banner_root = self.emit(banner, None, &mut out, &mut all);
@@ -359,6 +385,104 @@ fn banner_view(
       press: None,
       src:   None,
    }
+}
+
+fn draft(kind: ViewKind, props: Vec<(Prop, Value)>, kids: Vec<Draft>) -> Draft {
+   Draft {
+      kind,
+      props,
+      kids,
+      press: None,
+      src: None,
+   }
+}
+
+/// Discord's own toast, as captured from Phoenix iOS: a centered card up to
+/// 280 wide with a hairline border and a soft shadow, an 18 pt icon and the
+/// text.
+fn toast_view(text: String, icon_uri: String) -> Draft {
+   let shadow = Value::Obj(vec![
+      (Prop::COLOR.key(), Value::I64(0xFF00_0000)),
+      (prop!("opacity").key(), Value::F64(0.239_215_686_917_305)),
+      (Prop::RADIUS.key(), Value::F64(24.0)),
+      (prop!("offsetX").key(), Value::F64(0.0)),
+      (prop!("offsetY").key(), Value::F64(12.0)),
+      (prop!("elevation").key(), Value::F64(20.0)),
+      (prop!("elevationColor").key(), Value::I64(0xFF00_0000)),
+   ]);
+   let border = draft(
+      ViewKind::Stack,
+      vec![
+         (Prop::PADDING, Value::Rect([1.0, 1.0, 1.0, 1.0])),
+         (prop!("absolute"), Value::Bool(true)),
+         (prop!("paddingBox"), Value::Bool(true)),
+         (prop!("width"), Value::Str("fill".to_owned())),
+         (Prop::HEIGHT, Value::Str("fill".to_owned())),
+         (Prop::RADIUS, Value::F64(12.0)),
+         (prop!("borderColor"), Value::I64(865_572_767)),
+         (prop!("borderWidth"), Value::F64(1.0)),
+      ],
+      Vec::new(),
+   );
+   let icon = draft(
+      ViewKind::Image,
+      vec![
+         (Prop::URI, Value::Str(icon_uri)),
+         (prop!("width"), Value::F64(18.0)),
+         (Prop::HEIGHT, Value::F64(18.0)),
+         (Prop::TINT, Value::I64(4_293_914_609)),
+      ],
+      Vec::new(),
+   );
+   let label = draft(
+      ViewKind::Text,
+      vec![
+         (Prop::TEXT, Value::Str(text.clone())),
+         (Prop::COLOR, Value::I64(4_294_704_123)),
+         (Prop::FONT_SIZE, Value::F64(16.0)),
+         (prop!("fontWeight"), Value::I32(400)),
+         (Prop::LINE_HEIGHT, Value::F64(20.0)),
+         (prop!("lineHeightExact"), Value::Bool(true)),
+         (prop!("maxLines"), Value::I32(2)),
+         (prop!("shrink"), Value::Bool(true)),
+      ],
+      Vec::new(),
+   );
+   let content = draft(
+      ViewKind::View,
+      vec![
+         (prop!("direction"), Value::Str("row".to_owned())),
+         (Prop::PADDING, Value::Rect([12.0, 12.0, 12.0, 12.0])),
+         (Prop::GAP, Value::F64(8.0)),
+         (prop!("align"), Value::Str("center".to_owned())),
+         (prop!("justify"), Value::Str("center".to_owned())),
+         (prop!("accessibilityHidden"), Value::Bool(true)),
+      ],
+      vec![icon, label],
+   );
+   let card = draft(
+      ViewKind::Stack,
+      vec![
+         (prop!("maxWidth"), Value::F64(280.0)),
+         (BACKGROUND, Value::I64(4_281_085_234)),
+         (Prop::RADIUS, Value::F64(12.0)),
+         (prop!("shadow"), shadow),
+      ],
+      vec![border, content],
+   );
+   draft(
+      ViewKind::Banner,
+      vec![
+         (prop!("direction"), Value::Str("column".to_owned())),
+         (Prop::PADDING, Value::Rect([8.0, 8.0, 8.0, 0.0])),
+         (prop!("width"), Value::Str("fill".to_owned())),
+         (prop!("align"), Value::Str("center".to_owned())),
+         (prop!("passthrough"), Value::Bool(true)),
+         (prop!("announce"), Value::Str(text)),
+         (prop!("announcePolite"), Value::Bool(true)),
+      ],
+      vec![card],
+   )
 }
 
 fn banner_badge(icon_uri: String, accent: i64) -> Draft {

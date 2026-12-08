@@ -71,6 +71,15 @@ fn submit(field: Field) {
       Field::Install if !input.is_empty() => {
          installed(phoenix_runtime::install(input), input);
       },
+      Field::IconPack if !input.is_empty() => {
+         match crate::theming::add_icon_pack(input) {
+            Ok(name) => toast(&format!("Added {name}")),
+            Err(err) => {
+               toast(&format!("Couldn't add the icon pack: {err}"));
+               settings().drafts.insert(field, draft);
+            },
+         }
+      },
       Field::AddRepo if !input.is_empty() => {
          match repos::add(input) {
             Ok(url) => toast(&format!("Added {}", repos::label(&url))),
@@ -114,6 +123,7 @@ fn submit(field: Field) {
       | Field::AddRepo
       | Field::SearchPlugins
       | Field::SearchBrowse
+      | Field::IconPack
       | Field::Code(_) => {},
    }
 }
@@ -228,6 +238,28 @@ fn press(pressed: Press) {
          }
       },
       Press::ToggleCapture => crate::capture::set_enabled(!crate::capture::enabled()),
+      Press::PickColors(index) => {
+         if let Some(theme) = crate::theming::COLOR_THEMES.get(index) {
+            crate::theming::set_colors(theme.id);
+            toast(&format!(
+               "{} applied. Restart Discord to apply it everywhere.",
+               theme.name
+            ));
+         }
+      },
+      Press::PickIconPack(index) => crate::theming::set_icon_pack(index),
+      Press::RemoveIconPack(index) => crate::theming::remove_icon_pack(index),
+      Press::AddIconPack => submit(Field::IconPack),
+      Press::ResetThemes => {
+         crate::theming::reset();
+         toast("Back to Discord's colors and icons");
+      },
+      Press::ToggleTheming => {
+         crate::theming::set_disabled(!crate::theming::disabled());
+      },
+      Press::EmojiPacks => toast("Emoji packs aren't supported on Phoenix yet"),
+      Press::PickFont(face) => pick_font(face),
+      Press::ImportFont => import_font(),
       Press::CopyCaptures => {
          let captures = crate::capture::read();
          if captures.is_empty() {
@@ -269,6 +301,10 @@ fn press(pressed: Press) {
          crate::discord_update::start();
       },
       Press::OpenMain
+      | Press::OpenThemes
+      | Press::OpenThemeColors
+      | Press::OpenThemeIcons
+      | Press::OpenThemeFonts
       | Press::OpenPlugins
       | Press::OpenConsole
       | Press::OpenPlugin(_)
@@ -356,6 +392,42 @@ fn check_updates() {
    phoenix_runtime::update::check_now();
    #[cfg(target_os = "android")]
    std::thread::spawn(crate::discord_update::check);
+}
+
+#[cfg(target_os = "android")]
+fn pick_font(face: u8) {
+   crate::theming::set_font(face);
+   let face = match face {
+      0 => {
+         toast("Discord's font comes back after Discord restarts");
+         return;
+      },
+      1 => crate::fonts::Face::System,
+      _ => crate::fonts::Face::Imported,
+   };
+   match crate::fonts::apply("rusty", face) {
+      Ok(()) => toast("Font set. Text on screen changes after Discord restarts."),
+      Err(err) => toast(&format!("Couldn't set the font: {err}")),
+   }
+}
+
+#[cfg(not(target_os = "android"))]
+fn pick_font(_face: u8) {
+   toast("Fonts can't be changed on iOS yet");
+}
+
+#[cfg(target_os = "android")]
+fn import_font() {
+   match crate::fonts::import("rusty") {
+      Ok(true) => pick_font(2),
+      Ok(false) => {},
+      Err(err) => toast(&format!("Couldn't import the font: {err}")),
+   }
+}
+
+#[cfg(not(target_os = "android"))]
+fn import_font() {
+   toast("Fonts can't be changed on iOS yet");
 }
 
 /// Adds Sunbird Plugins back, which every install starts with.
