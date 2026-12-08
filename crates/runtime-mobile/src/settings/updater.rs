@@ -115,9 +115,9 @@ fn offer(build: &Build, installed: &str) -> Tree {
          chip("Login kept"),
       ]),
       column(10.0, vec![
-         label("What Sunbird checked", 13.0, 700, Color::Muted.argb()),
+         label("What Rusty checked", 13.0, 700, Color::Muted.argb()),
          check("Discord's own signature on every file"),
-         check("Sunbird's patches and plugin hooks fit this build"),
+         check("Rusty's patches and plugin hooks fit this build"),
          check("Each download matches before it installs"),
       ]),
       button(

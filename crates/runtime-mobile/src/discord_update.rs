@@ -271,7 +271,7 @@ pub fn check() {
          }
          crate::patches::banners::show_banner(
             "Discord update available".to_owned(),
-            Some(format!("{name}, checked for Sunbird. Tap to update")),
+            Some(format!("{name}, checked for Rusty. Tap to update")),
             Some("res://ic_mana_puzzle_piece_retry".to_owned()),
             Some(crate::ACCENT),
             // Stays until tapped, since it shows once per build.
@@ -418,7 +418,7 @@ fn update(build: &Build) -> Result<(), String> {
          })
          .chain(
             [
-               "Download the Sunbird loader",
+               "Download the Rusty loader",
                "Patch and sign",
                "Open the installer",
             ]
@@ -630,7 +630,7 @@ fn download(build: &Build, name: &str, progress: &mut Progress) -> Result<Vec<u8
    let found = phoenix_runtime::hex(&hash.finalize());
    if found != split.sha256 {
       return Err(format!(
-         "{} differs from the build Sunbird checked",
+         "{} differs from the build Rusty checked",
          label(name)
       ));
    }

@@ -213,7 +213,7 @@ impl Platform for Mobile {
          name:        phoenix_runtime::debug::COMMAND.to_owned(),
          description: phoenix_runtime::debug::DESCRIPTION.to_owned(),
          icon:        None,
-         plugin:      "Sunbird".to_owned(),
+         plugin:      "Rusty".to_owned(),
       });
       bridge::install(Box::new(socket::Socket));
    }
@@ -390,7 +390,7 @@ impl Platform for Mobile {
                },
             );
             banners::show_banner(
-               "Sunbird update available".to_owned(),
+               "Rusty update available".to_owned(),
                Some(body),
                Some("res://ic_mana_puzzle_piece_retry".to_owned()),
                Some(ACCENT),
@@ -471,7 +471,7 @@ impl Platform for Mobile {
             ),
             (
                "Signed",
-               if loader::sunbird_signed() { "Sunbird" } else { "another key" }.to_owned(),
+               if loader::sunbird_signed() { "Rusty" } else { "another key" }.to_owned(),
             ),
          ]
       }

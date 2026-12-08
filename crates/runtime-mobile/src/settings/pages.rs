@@ -145,7 +145,7 @@ fn sunbird_item() -> Option<Tree> {
       return Some(column(12.0, vec![
          heading(
             badge(Color::Muted.argb(), 44.0, ICON_RELOAD),
-            "Sunbird",
+            "Rusty",
             phoenix_runtime::update::VERSION,
             None,
          ),
@@ -154,7 +154,7 @@ fn sunbird_item() -> Option<Tree> {
    };
    let title = update.loader.as_ref().map_or_else(
       || "Plugin updates".to_owned(),
-      |version| format!("Sunbird {version}"),
+      |version| format!("Rusty {version}"),
    );
    // The IPA is signed, so iOS takes a new loader only from a reinstall.
    let reinstall = cfg!(target_os = "ios") && update.loader.is_some();
@@ -263,7 +263,7 @@ fn discord_item() -> Option<Tree> {
             (
                format!("Discord {}", build.version_name),
                format!(
-                  "Checked for Sunbird \u{00B7} {} MB",
+                  "Checked for Rusty \u{00B7} {} MB",
                   crate::discord_update::download_size(&build) >> 20
                ),
                None,
@@ -389,7 +389,7 @@ fn debug_section() -> Tree {
 
 pub fn install_sections(status: Option<&(String, i64)>, plugins: &[PluginInfo]) -> Vec<Tree> {
    let mut sections = vec![
-      section("From Sunbird", listed_rows(plugins)),
+      section("From Rusty", listed_rows(plugins)),
       section("From a URL", vec![text_field(
          Field::Install,
          Some(ICON_PLUGIN),

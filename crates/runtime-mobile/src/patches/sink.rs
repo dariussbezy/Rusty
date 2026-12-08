@@ -578,7 +578,7 @@ fn blame(ops: &[Op], why: &str) {
    plugins.sort_unstable();
    plugins.dedup();
    let named = if plugins.is_empty() {
-      "a Sunbird patch".to_owned()
+      "a Rusty patch".to_owned()
    } else {
       plugins.join(", ")
    };
@@ -588,7 +588,7 @@ fn blame(ops: &[Op], why: &str) {
       blamed.push(named.clone());
       drop(blamed);
       phoenix_runtime::toast(&format!(
-         "{named} broke this screen, so Sunbird left it out"
+         "{named} broke this screen, so Rusty left it out"
       ));
    }
 }
