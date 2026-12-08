@@ -123,7 +123,7 @@ jobs:
           cp artifacts/ios/libphoenix.dylib site/libphoenix.dylib
           cp artifacts/android/libphoenix.so site/libphoenix-android-arm64.so
           cp artifacts/patcher/patcher.exe site/rusty-patcher.exe
-          version=$(grep -ao 'phoenix-version:[^;]*;' site/libphoenix.dylib | head -1 | sed 's/phoenix-version://; s/;$//')
+          version=$(grep -aoE 'phoenix-version:[0-9]{4}\.[0-9.]+-[0-9a-f]+;' site/libphoenix.dylib | head -1 | sed 's/phoenix-version://; s/;$//')
           test -n "$version"
           echo "{\"loader\": \"$version\", \"plugins\": {}, \"wasm_plugins\": {}}" > site/version.json
           echo '[]' > site/plugins-index.json
