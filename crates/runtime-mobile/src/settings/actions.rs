@@ -311,7 +311,7 @@ fn confirm(overlay: Overlay) {
             }
          }
       },
-      Overlay::PluginOptions(_) | Overlay::Filters(_) => {},
+      Overlay::PluginOptions(_) | Overlay::ListingDetails(_) | Overlay::Filters(_) => {},
    }
 }
 

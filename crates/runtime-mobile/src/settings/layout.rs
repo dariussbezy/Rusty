@@ -78,7 +78,7 @@ const ICON_ID: &str = "res://ic_mana_id";
 const ICON_INFO: &str = "res://ic_mana_circle_information";
 const ICON_FLAG: &str = "res://ic_mana_flag";
 const ICON_TRASH: &str = "res://ic_mana_trash";
-const ICON_STOP: &str = "res://ic_mana_stop";
+const ICON_STOP: &str = "res://ic_mana_hand_request_speak";
 const ICON_PLAY: &str = "res://ic_mana_play";
 const ICON_CLEAR: &str = "res://ic_mana_file_warning";
 const ICON_DOWNLOAD: &str = "res://ic_mana_download";
@@ -135,6 +135,19 @@ fn icon(uri: &str, size: f64, color: i64) -> Tree {
          (prop!("scale"), Value::Str("fit".to_owned())),
       ],
       Vec::new(),
+   )
+}
+
+/// A row only as wide as what it holds, for the end of another row.
+fn inline(gap: f64, kids: Vec<Tree>) -> Tree {
+   node(
+      ViewKind::View,
+      vec![
+         (prop!("direction"), Value::Str("row".to_owned())),
+         (prop!("align"), Value::Str("center".to_owned())),
+         (Prop::GAP, Value::F64(gap)),
+      ],
+      kids,
    )
 }
 
@@ -877,7 +890,7 @@ pub fn browse_sections(plugins: &[PluginInfo], filters: &Filters, search: &str) 
             )]
          },
       };
-      let press = installed.map_or(Press::Show(Overlay::ConfirmInstall(listing)), |index| {
+      let press = installed.map_or(Press::Show(Overlay::ListingDetails(listing)), |index| {
          Press::Show(Overlay::PluginOptions(index))
       });
       cards.push(plugin_card(
@@ -940,11 +953,12 @@ pub fn advanced_sections(repo_draft: &str, install_draft: &str) -> Vec<Tree> {
    )];
    for (index, repo) in repos::list().iter().enumerate() {
       let detail = match &repo.state {
-         Fetch::Loaded(listed) => format!("{} plugins \u{00B7} {}", listed.len(), repo.url),
-         Fetch::Failed(err) => format!("Didn't load: {err}"),
-         Fetch::Unfetched | Fetch::Loading => repo.url.clone(),
+         Fetch::Loaded(listed) if listed.len() == 1 => "1 plugin".to_owned(),
+         Fetch::Loaded(listed) => format!("{} plugins", listed.len()),
+         Fetch::Failed(_) => "Didn't load".to_owned(),
+         Fetch::Unfetched | Fetch::Loading => "Loading...".to_owned(),
       };
-      let trailing = row(10.0, vec![
+      let trailing = inline(10.0, vec![
          icon_button(
             ICON_MORE,
             "Remove repository",
@@ -1290,9 +1304,22 @@ fn plugin_options_sheet(index: usize, plugin: &PluginInfo) -> Tree {
          Press::Show(Overlay::ConfirmUninstall(index)),
       ));
    }
-   let mut actions_row = row(0.0, actions);
-   actions_row.set(prop!("justify"), Some(Value::Str("spaceAround".to_owned())));
-   let actions_row = padded(actions_row, [8.0, 16.0, 8.0, 16.0]);
+   // One equal column per button, like Valenced's space-around row.
+   let actions = actions
+      .into_iter()
+      .map(|action| {
+         node(
+            ViewKind::View,
+            vec![
+               (prop!("direction"), Value::Str("column".to_owned())),
+               (prop!("align"), Value::Str("center".to_owned())),
+               (prop!("flex"), Value::F64(1.0)),
+            ],
+            vec![action],
+         )
+      })
+      .collect();
+   let actions_row = padded(row(0.0, actions), [0.0, 16.0, 0.0, 16.0]);
 
    let mut errors = Vec::new();
    if let Some(error) = plugin.state.error() {
@@ -1390,6 +1417,50 @@ fn install_alert(listing: Listing) -> Option<Tree> {
    ]))
 }
 
+/// Valenced's install options sheet: what a listing is, and Install.
+fn listing_sheet(listing: Listing) -> Option<Tree> {
+   let (plugin, repo) = self::listing(listing)?;
+   let name = display_name(&plugin.name);
+   let mut info = vec![row(4.0, vec![
+      icon(ICON_GLOBE, 14.0, Color::Muted.argb()),
+      grow(label(&repo, 14.0, 500, Color::Muted.argb())),
+   ])];
+   let description = listing_description(&plugin);
+   if !description.is_empty() {
+      info.push(text_fill(&description, 16.0, 500, Color::Text.argb()));
+   }
+   let info_block = column(6.0, vec![
+      row(8.0, vec![
+         icon(ICON_PLUGIN, 20.0, Color::Text.argb()),
+         grow(label(&name, 20.0, 600, Color::Text.argb())),
+      ]),
+      padded(column(4.0, info), [28.0, 0.0, 0.0, 0.0]),
+   ]);
+   let format = match plugin.format {
+      update::Format::Js => "JavaScript",
+      update::Format::Wasm => "WebAssembly",
+   };
+   let mut details = vec![
+      table_row(Some(ICON_GLOBE), "Repository", Some(&*repo), None, None),
+      table_row(Some(ICON_ID), "ID", Some(&*plugin.name), None, None),
+      table_row(Some(ICON_TAG), "Format", Some(format), None, None),
+   ];
+   if let Some(warning) = &plugin.warning {
+      details.push(table_row(Some(ICON_ERROR), "Warning", Some(&**warning), None, None));
+   }
+   Some(sheet(vec![
+      padded(info_block, [0.0, 8.0, 0.0, 0.0]),
+      button(
+         "Install",
+         Some(ICON_DOWNLOAD),
+         Variant::Primary,
+         true,
+         Press::Confirm(Overlay::ConfirmInstall(listing)),
+      ),
+      section("Details", details),
+   ]))
+}
+
 /// The sheet or dialog `overlay` shows, if what it names still exists.
 pub fn overlay(overlay: Overlay, plugins: &[PluginInfo], filters: &Filters) -> Option<Tree> {
    let plugin = |index: usize| plugins.get(index);
@@ -1397,6 +1468,7 @@ pub fn overlay(overlay: Overlay, plugins: &[PluginInfo], filters: &Filters) -> O
       Overlay::PluginOptions(index) => {
          plugin(index).map(|info| plugin_options_sheet(index, info))
       },
+      Overlay::ListingDetails(listing) => listing_sheet(listing),
       Overlay::Filters(FilterPage::Plugins) => Some(plugin_filters_sheet(filters)),
       Overlay::Filters(FilterPage::Browse) => Some(browse_filters_sheet(filters)),
       Overlay::ConfirmInstall(listing) => install_alert(listing),

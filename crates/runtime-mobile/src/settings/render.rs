@@ -240,10 +240,7 @@ impl Settings {
             self.drafts.insert(field, draft);
             // The search bars filter as they change, and the Add repository
             // button dims while its field is empty.
-            if matches!(
-               field,
-               Field::SearchPlugins | Field::SearchBrowse | Field::AddRepo
-            ) {
+            if matches!(field, Field::SearchPlugins | Field::SearchBrowse) {
                ops.extend(self.rerender_all(None));
             }
             ops
@@ -487,31 +484,26 @@ impl Settings {
             .as_mut()
             .and_then(|screen| screen.stack.get_mut(position))
             .map_or_default(|page| std::mem::take(&mut page.trees));
-         let mut kept = vec![false; old.len()];
+         let mut stale = Vec::new();
          let mut rebuilt = old.len() != sections.len();
          let mut roots = Vec::with_capacity(sections.len());
          for (at, section) in sections.iter_mut().enumerate() {
             match old.get(at) {
-               Some(previous) if same_shape(previous, section) => {
-                  self.patch(previous, section, &mut ops);
-                  kept[at] = true;
+               Some(previous) => {
+                  rebuilt |= self.reconcile(previous, section, None, flipped, &mut ops, &mut stale);
                },
-               _ => {
+               None => {
                   if let Some(press) = flipped {
                      section.flip(press, false);
                   }
                   self.build(section, None, &mut ops);
-                  rebuilt = true;
                },
             }
             roots.push(section.id);
          }
-         let stale = old
-            .iter()
-            .zip(&kept)
-            .filter(|(_, kept)| !**kept)
-            .flat_map(|(tree, _)| tree.ids())
-            .collect::<Vec<i32>>();
+         for previous in old.iter().skip(sections.len()) {
+            stale.extend(previous.ids());
+         }
          let ids = sections.iter().flat_map(Tree::ids).collect::<Vec<i32>>();
          let Some(page) = self
             .screen
@@ -538,6 +530,98 @@ impl Settings {
       }
       ops.extend(self.patch_entry());
       ops
+   }
+
+   /// Makes the built `old` show `new`, keeping every node it can so a field
+   /// being typed into keeps its keyboard: a node of the same shape updates in
+   /// place, one of the same kind keeps its id and reconciles its children,
+   /// and anything else is built anew. Returns whether `new` got another id,
+   /// which its parent must reattach.
+   fn reconcile(
+      &mut self,
+      old: &Tree,
+      new: &mut Tree,
+      inherited: Option<Press>,
+      flipped: Option<Press>,
+      ops: &mut Vec<Op>,
+      stale: &mut Vec<i32>,
+   ) -> bool {
+      if same_shape(old, new) {
+         self.patch(old, new, ops);
+         return false;
+      }
+      let keeps = old.kind == new.kind
+         && old.slot == new.slot
+         && old.animate.is_none()
+         && new.animate.is_none()
+         && old
+            .props
+            .iter()
+            .all(|(key, _)| new.props.iter().any(|(k, _)| k == key));
+      if !keeps {
+         if let Some(press) = flipped {
+            new.flip(press, false);
+         }
+         self.build(new, inherited, ops);
+         stale.extend(old.ids());
+         return true;
+      }
+      new.id = old.id;
+      let changed = new
+         .props
+         .iter()
+         .filter(|(key, value)| !old.props.iter().any(|(k, v)| k == key && v == value))
+         .cloned()
+         .collect::<Props>();
+      if !changed.is_empty() {
+         ops.push(Op::Update {
+            id:    old.id,
+            props: changed,
+         });
+      }
+      let press = new.press.or(inherited);
+      let mut reattach = old.kids.len() != new.kids.len();
+      for (at, kid) in new.kids.iter_mut().enumerate() {
+         match old.kids.get(at) {
+            Some(previous) => {
+               reattach |= self.reconcile(previous, kid, press, flipped, ops, stale);
+            },
+            None => {
+               if let Some(flip) = flipped {
+                  kid.flip(flip, false);
+               }
+               self.build(kid, press, ops);
+            },
+         }
+      }
+      for previous in old.kids.iter().skip(new.kids.len()) {
+         stale.extend(previous.ids());
+      }
+      if reattach {
+         ops.push(Op::Children {
+            id:  new.id,
+            ids: new.kids.iter().map(|kid| kid.id).collect(),
+         });
+      }
+      self.bind(new, inherited);
+      false
+   }
+
+   /// Points `tree`'s handlers at its presses, after a reconcile kept nodes
+   /// whose press changed.
+   fn bind(&mut self, tree: &Tree, inherited: Option<Press>) {
+      let press = tree.press.or(inherited);
+      match press {
+         Some(press) => {
+            self.handlers.insert(tree.id, press);
+         },
+         None => {
+            self.handlers.remove(&tree.id);
+         },
+      }
+      for kid in &tree.kids {
+         self.bind(kid, press);
+      }
    }
 
    /// Updates the Rusty section in Settings, like its enabled count.
@@ -579,9 +663,11 @@ impl Settings {
             self.motion.extend(motion::words(&commands));
          }
       } else {
+         let typed = matches!(new.slot, Some(Slot::Input(_)));
          let changed = new
             .props
             .iter()
+            .filter(|(key, _)| !(typed && *key == Prop::VALUE))
             .filter(|(key, value)| !old.props.iter().any(|(k, v)| k == key && v == value))
             .cloned()
             .collect::<Props>();

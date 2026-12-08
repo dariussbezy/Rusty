@@ -121,6 +121,8 @@ enum FilterPage {
 enum Overlay {
    /// Valenced's plugin options sheet, by plugin index.
    PluginOptions(usize),
+   /// A listing's details on Browse, Valenced's install options sheet.
+   ListingDetails(Listing),
    Filters(FilterPage),
    ConfirmInstall(Listing),
    ConfirmUninstall(usize),
