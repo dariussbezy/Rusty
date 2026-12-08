@@ -146,7 +146,7 @@ fn spacer(width: f64) -> Tree {
    )
 }
 
-fn padded(mut tree: Tree, padding: [f64; 4]) -> Tree {
+fn padded(mut tree: Tree, padding: [f32; 4]) -> Tree {
    tree.set(Prop::PADDING, Some(Value::Rect(padding)));
    tree
 }
@@ -164,7 +164,7 @@ fn centered_text(value: &str, size: f64, weight: i32, color: i64) -> Tree {
 }
 
 /// A plain view with the settings rows' surface and rounded corners.
-fn surface(kids: Vec<Tree>, padding: f64, gap: f64, radius: f64) -> Tree {
+fn surface(kids: Vec<Tree>, padding: f32, gap: f64, radius: f64) -> Tree {
    node(
       ViewKind::View,
       vec![
