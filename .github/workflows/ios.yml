@@ -59,13 +59,25 @@ jobs:
           name: libphoenix-ios
           path: target/aarch64-apple-ios/release/libphoenix.dylib
           if-no-files-found: error
-      # A public prerelease per build, so the dylib downloads without signing in.
+      # The latest release is Rusty's update site: the runtime reads
+      # version.json, plugins-index.json and discord.json from
+      # releases/latest/download (crates/runtime/src/update.rs, ASSETS).
+      - if: github.event_name == 'push'
+        run: |
+          mkdir -p site
+          version=$(grep -ao 'phoenix-version:[^;]*;' target/aarch64-apple-ios/release/libphoenix.dylib | head -1 | sed 's/phoenix-version://; s/;$//')
+          test -n "$version"
+          echo "{\"loader\": \"$version\", \"plugins\": {}, \"wasm_plugins\": {}}" > site/version.json
+          echo '[]' > site/plugins-index.json
+          cp web/discord.json site/discord.json
+          cp target/aarch64-apple-ios/release/libphoenix.dylib site/
+          cat site/version.json
       - if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
           gh release create "build-${{ github.run_number }}"
-          target/aarch64-apple-ios/release/libphoenix.dylib
+          site/libphoenix.dylib site/version.json site/plugins-index.json site/discord.json
           --repo "${{ github.repository }}" --target "${{ github.sha }}"
-          --prerelease --title "iOS loader build ${{ github.run_number }}"
-          --notes "libphoenix.dylib for commit ${{ github.sha }}"
+          --latest --title "Rusty build ${{ github.run_number }}"
+          --notes "iOS loader and update files for commit ${{ github.sha }}"

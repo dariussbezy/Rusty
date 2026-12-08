@@ -43,6 +43,9 @@ use crate::{
 /// Indexes list a few dozen plugins, so anything far larger is a wrong URL.
 const INDEX_LIMIT: usize = 1 << 20;
 const LIST_FILE: &str = "repos.json";
+/// Sunbird's own plugin catalog, which every install starts with as a
+/// repository the user may remove.
+pub const SUNBIRD_PLUGINS: &str = "https://assets.sunbird.tools/plugins/index.json";
 const SOURCES_FILE: &str = "plugin-sources.json";
 
 #[derive(Debug, flub::Error)]
@@ -231,6 +234,9 @@ pub fn index_url(input: &str) -> Result<String, RepoError> {
 /// `owner/repo` for a GitHub release index, else `url`.
 #[must_use]
 pub fn label(url: &str) -> String {
+   if url == SUNBIRD_PLUGINS {
+      return "Sunbird Plugins".to_owned();
+   }
    url.strip_prefix("https://github.com/")
       .and_then(|rest| rest.strip_suffix("/releases/latest/download/external.json"))
       .filter(|repo| repo.split('/').count() == 2)
@@ -301,8 +307,12 @@ fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<(), RepoErro
    atomic_file::write_if_changed(path, &bytes).map_err(io_error(path))
 }
 
-/// The repositories `path` lists, without any that are not https.
+/// The repositories `path` lists, without any that are not https. A list
+/// never saved starts with [`SUNBIRD_PLUGINS`].
 fn read_list(path: &Path) -> Vec<String> {
+   if !path.exists() {
+      return vec![SUNBIRD_PLUGINS.to_owned()];
+   }
    let mut urls = read_json::<Vec<String>>(path);
    urls.retain(|url| url.starts_with("https://"));
    urls.dedup();

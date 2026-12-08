@@ -327,7 +327,8 @@ unsafe impl<'js> JsLifetime<'js> for Registry<'js> {
    type Changed<'to> = Registry<'to>;
 }
 
-/// A plugin's source as the body of a function of its `phoenix` object.
+/// A plugin's source as the body of a function of its API object, named both
+/// `rusty` and `phoenix` (the name Sunbird's plugins use).
 ///
 /// The realm's `Function` constructor parses it as a function body, so the
 /// source cannot close the function early and declare script-level bindings
@@ -335,7 +336,7 @@ unsafe impl<'js> JsLifetime<'js> for Registry<'js> {
 pub fn compile<'js>(ctx: &Ctx<'js>, source: &str) -> rquickjs::Result<Function<'js>> {
    ctx.globals()
       .get::<_, Function<'js>>("Function")?
-      .call(("phoenix", source))
+      .call(("phoenix", "rusty", source))
 }
 
 #[expect(clippy::needless_pass_by_value, reason = "used as a map_err callback")]
@@ -537,7 +538,7 @@ impl Engine {
             self.with(|ctx| {
                let run = || -> rquickjs::Result<()> {
                   let phoenix = api(&ctx, name, &permissions)?;
-                  compile(&ctx, source)?.call((phoenix,))
+                  compile(&ctx, source)?.call((phoenix.clone(), phoenix))
                };
                run()
                   .catch(&ctx)
@@ -802,6 +803,7 @@ impl Engine {
                if let Some(platform) = crate::platform() {
                   platform.console(&ctx, &phoenix)?;
                }
+               ctx.globals().set("rusty", phoenix.clone())?;
                ctx.globals().set("phoenix", phoenix)?;
             }
             let result = ctx.eval::<Value<'_>, _>(code)?;

@@ -40,18 +40,19 @@ use crate::{
 };
 /// This build's version, `<UTC commit date>-<short hash>` (`build.rs`).
 pub const VERSION: &str = env!("PHOENIX_VERSION");
-pub const SITE: &str = "https://sunbird.tools/";
-/// The stable channel's assets. Every channel's URL is built from this by
+pub const SITE: &str = "https://github.com/dariussbezy/Rusty";
+/// The stable channel's assets: the latest Rusty release on GitHub, whose
+/// files sit flat beside each other. Every channel's URL is built from this by
 /// [`Channel::assets`]; use [`assets`] for the running install's.
-pub const ASSETS: &str = "https://assets.sunbird.tools/";
+pub const ASSETS: &str = "https://github.com/dariussbezy/Rusty/releases/latest/download/";
 /// The released Windows launchers. Google Safe Browsing flagged the whole site
 /// for serving them unsigned, so GitHub serves them until they are signed.
-pub const RELEASES: &str = "https://github.com/sunbird-tools/sunbird/releases/latest/download/";
+pub const RELEASES: &str = "https://github.com/dariussbezy/Rusty/releases/latest/download/";
 /// The worker serves `web/discord.json` from main between site releases.
 /// Stable reads it until its archive holds a `discord.json`
 /// ([`discord_builds`]), and stable phones always do
 /// ([`Channel::android_builds`]).
-pub const DISCORD_BUILDS: &str = "https://update.sunbird.tools/discord.json";
+pub const DISCORD_BUILDS: &str = "https://github.com/dariussbezy/Rusty/releases/latest/download/discord.json";
 
 /// Where `bundle-plugins.ts` reads the version from the loader the site ships.
 #[used]
@@ -583,7 +584,7 @@ pub fn fetch_catalog() {
       *catalog = Catalog::Loading;
    }
    thread::spawn(|| {
-      let fetched = crate::fetch::get(&format!("{}plugins/index.json", assets()))
+      let fetched = crate::fetch::get(&format!("{}plugins-index.json", assets()))
          .map_err(|err| err.to_string())
          .and_then(|body| {
             serde_json::from_slice::<Vec<Listed>>(&body).map_err(|err| err.to_string())
@@ -609,7 +610,7 @@ pub fn install_listed(name: &str) -> Result<crate::installer::Installed, crate::
       .iter()
       .any(|plugin| plugin.name == name && plugin.format == Format::Wasm));
    let format = if wasm { Format::Wasm } else { Format::Js };
-   crate::install(&format!("{}plugins/{name}.{}", assets(), format.extension()))
+   crate::install(&format!("{}{name}.{}", assets(), format.extension()))
 }
 
 /// Installs `item` from the catalog that lists it: the site's, or the
@@ -671,6 +672,12 @@ fn query() -> Result<Option<Update>, String> {
          continue;
       }
       let component = site.wasm_plugins.get(&plugin.name);
+      // Installed from Sunbird's site before Rusty had a catalog of its own:
+      // its updates come from the preinstalled Sunbird Plugins repository.
+      if component.is_none() && !site.plugins.contains_key(&plugin.name) {
+         from_repos.push((plugin.name, crate::repos::SUNBIRD_PLUGINS.to_owned()));
+         continue;
+      }
       // A site that lists only the JS build predates the component, so a
       // running component never goes back to it.
       if component.is_none() && crate::runs_wasm(&plugin.name) {
@@ -783,7 +790,7 @@ pub fn download_released(asset: &str, magic: &[u8], expected_crc: u32) -> Result
 }
 
 fn fetch_asset(asset: &str) -> Result<Vec<u8>, String> {
-   crate::fetch::get(&format!("{}plugins/{asset}", assets()))
+   crate::fetch::get(&format!("{}{asset}", assets()))
       .map_err(|err| format!("download {asset}: {err}"))
 }
 
@@ -1495,7 +1502,7 @@ mod tests {
       assert_eq!(Channel::Stable.assets(), ASSETS);
       assert_eq!(
          Channel::Prerelease.assets(),
-         "https://assets.sunbird.tools/prerelease/"
+         "https://github.com/dariussbezy/Rusty/releases/latest/download/prerelease/"
       );
    }
 
@@ -1504,16 +1511,16 @@ mod tests {
       use crate::fetch::FetchError;
       assert_eq!(
          Channel::Stable.discord_builds(),
-         "https://assets.sunbird.tools/discord.json"
+         "https://github.com/dariussbezy/Rusty/releases/latest/download/discord.json"
       );
       assert_eq!(
          Channel::Prerelease.discord_builds(),
-         "https://assets.sunbird.tools/prerelease/discord.json"
+         "https://github.com/dariussbezy/Rusty/releases/latest/download/prerelease/discord.json"
       );
       assert_eq!(Channel::Stable.android_builds(), DISCORD_BUILDS);
       assert_eq!(
          Channel::Prerelease.android_builds(),
-         "https://assets.sunbird.tools/prerelease/discord.json"
+         "https://github.com/dariussbezy/Rusty/releases/latest/download/prerelease/discord.json"
       );
       let asked = Mutex::new(Vec::new());
       // A site that answers `missing` with `status` and every other URL with
@@ -1545,7 +1552,7 @@ mod tests {
          assert_eq!(take(), [url]);
       }
       // Stable's archive from before it had one.
-      let stable_url: &'static str = "https://assets.sunbird.tools/discord.json";
+      let stable_url: &'static str = "https://github.com/dariussbezy/Rusty/releases/latest/download/discord.json";
       assert_eq!(
          discord_builds_with(Channel::Stable, site(stable_url, 404)).unwrap(),
          DISCORD_BUILDS.as_bytes()
@@ -1554,7 +1561,7 @@ mod tests {
       // Only a missing copy falls back, and only on stable.
       assert!(discord_builds_with(Channel::Stable, site(stable_url, 503)).is_err());
       assert_eq!(take(), [stable]);
-      let prerelease_url: &'static str = "https://assets.sunbird.tools/prerelease/discord.json";
+      let prerelease_url: &'static str = "https://github.com/dariussbezy/Rusty/releases/latest/download/prerelease/discord.json";
       assert!(discord_builds_with(Channel::Prerelease, site(prerelease_url, 404)).is_err());
       assert_eq!(take(), [prerelease]);
    }
