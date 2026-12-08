@@ -1,0 +1,135 @@
+name: build
+# Builds Rusty's loaders for iOS and Android and the Windows patcher that puts
+# the Android one into an APK, then publishes them as the latest release, which
+# is also Rusty's update site (crates/runtime/src/update.rs, ASSETS).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ios:
+    runs-on: macos-15
+    env:
+      IPHONEOS_DEPLOYMENT_TARGET: '16.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ios
+          save-if: true
+      - shell: bash
+        run: |
+          set -o pipefail
+          cargo build --release --target aarch64-apple-ios -p phoenix-loader --message-format=short 2>&1 | tee build.log
+      # Logs need a sign-in, annotations don't: show compile errors there.
+      - if: failure()
+        shell: bash
+        run: |
+          grep -E 'error' build.log | grep -v 'Compiling\|Checking' | head -60 | while IFS= read -r line; do
+            echo "::error::ios $line"
+          done
+      - run: codesign --force --sign - target/aarch64-apple-ios/release/libphoenix.dylib
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios
+          path: target/aarch64-apple-ios/release/libphoenix.dylib
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: android
+          save-if: true
+      - run: cargo install cargo-ndk --locked
+      - shell: bash
+        run: |
+          set -o pipefail
+          export "BINDGEN_EXTRA_CLANG_ARGS_aarch64-linux-android=--target=aarch64-linux-android28 --sysroot=$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          cargo ndk -t arm64-v8a -P 28 --link-builtins build --release -p phoenix-loader --message-format=short 2>&1 | tee build.log
+      - if: failure()
+        shell: bash
+        run: |
+          grep -E 'error' build.log | grep -v 'Compiling\|Checking' | head -60 | while IFS= read -r line; do
+            echo "::error::android $line"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android
+          path: target/aarch64-linux-android/release/libphoenix.so
+          if-no-files-found: error
+
+  patcher:
+    runs-on: windows-latest
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: patcher
+          save-if: true
+      - shell: bash
+        run: |
+          set -o pipefail
+          cargo build --release -p patcher --message-format=short 2>&1 | tee build.log
+      - if: failure()
+        shell: bash
+        run: |
+          grep -E 'error' build.log | grep -v 'Compiling\|Checking' | head -60 | while IFS= read -r line; do
+            echo "::error::patcher $line"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: patcher
+          path: target/release/patcher.exe
+          if-no-files-found: error
+
+  release:
+    needs: [ios, android, patcher]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - shell: bash
+        run: |
+          mkdir -p site
+          cp artifacts/ios/libphoenix.dylib site/libphoenix.dylib
+          cp artifacts/android/libphoenix.so site/libphoenix-android-arm64.so
+          cp artifacts/patcher/patcher.exe site/rusty-patcher.exe
+          version=$(grep -ao 'phoenix-version:[^;]*;' site/libphoenix.dylib | head -1 | sed 's/phoenix-version://; s/;$//')
+          test -n "$version"
+          echo "{\"loader\": \"$version\", \"plugins\": {}, \"wasm_plugins\": {}}" > site/version.json
+          echo '[]' > site/plugins-index.json
+          cp web/discord.json site/discord.json
+          cat site/version.json
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "build-${{ github.run_number }}" site/*
+          --repo "${{ github.repository }}" --target "${{ github.sha }}"
+          --latest --title "Rusty build ${{ github.run_number }}"
+          --notes "iOS and Android loaders, the APK patcher and update files for ${{ github.sha }}"

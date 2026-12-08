@@ -400,13 +400,29 @@ pub fn list() -> Vec<Repo> {
 /// plugin, so a wrong address is never saved. It downloads the index, so
 /// call it off Discord's UI thread. Returns its index URL.
 pub fn add(input: &str) -> Result<String, RepoError> {
-   let url = index_url(input)?;
+   let given = index_url(input)?;
    let path = home_file(LIST_FILE).ok_or(RepoError::NotStarted)?;
-   let added = |repos: &[Repo]| repos.iter().any(|repo| repo.url == url);
-   if with_repos(|repos| added(repos)) {
+   let present = |url: &str| with_repos(|repos| repos.iter().any(|repo| repo.url == url));
+   if present(&given) {
+      return Err(RepoError::Duplicate(label(&given)));
+   }
+   // `https://site/rusty` stands for `https://site/rusty/index.json` when it is
+   // not an index itself.
+   let (url, listed) = match fetch_index(&given) {
+      Ok(listed) => (given, listed),
+      Err(err) if given.starts_with("https://") && !given.ends_with(".json") => {
+         let nested = format!("{}/index.json", given.trim_end_matches('/'));
+         match fetch_index(&nested) {
+            Ok(listed) => (nested, listed),
+            Err(_) => return Err(RepoError::Fetch(err)),
+         }
+      },
+      Err(err) => return Err(RepoError::Fetch(err)),
+   };
+   if present(&url) {
       return Err(RepoError::Duplicate(label(&url)));
    }
-   let listed = fetch_index(&url).map_err(RepoError::Fetch)?;
+   let added = |repos: &[Repo]| repos.iter().any(|repo| repo.url == url);
    if listed.is_empty() {
       return Err(RepoError::Empty(label(&url)));
    }
