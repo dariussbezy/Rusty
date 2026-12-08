@@ -63,6 +63,7 @@ pub mod store;
 pub mod traffic;
 pub mod update;
 pub mod wasm;
+mod zipped;
 
 pub use platform::{
    Align,
@@ -151,8 +152,10 @@ pub enum Error {
    PluginGitHubPage { url: String },
    #[error("{url}: the gist has {found} .js files, link one with its #file- anchor")]
    PluginGist { url: String, found: usize },
-   #[error("{name}: plugin files are .js or .wasm files")]
+   #[error("{name}: plugin files are .js, .wasm or .zip files")]
    PluginFile { name: String },
+   #[error("{name}: {error}")]
+   PluginZip { name: String, error: String },
    #[error("{name}: the download is a web page, not a plugin")]
    PluginPage { name: String },
    #[error("{name}: the download is JSON data, not a plugin")]
@@ -900,6 +903,20 @@ pub fn install(url: &str) -> Result<installer::Installed, Error> {
 
 /// Installs a bundle the user picked from the device, named by its file name.
 pub fn install_file(file: &str, bytes: Vec<u8>) -> Result<installer::Installed, Error> {
+   if zipped::is_zip(&bytes) {
+      let unpacked = zipped::unpack(&bytes).map_err(|error| Error::PluginZip {
+         name: file.to_owned(),
+         error,
+      })?;
+      let stem = file
+         .rsplit_once('.')
+         .map_or(file, |(stem, _)| stem)
+         .to_owned();
+      let entry = unpacked.file.rsplit('/').next().unwrap_or(&unpacked.file);
+      let extension = entry.rsplit_once('.').map_or("js", |(_, extension)| extension);
+      let named = format!("{}.{extension}", unpacked.name.unwrap_or(stem));
+      return install_file(&named, unpacked.script);
+   }
    let name = installer::name_of(file, &[file], None).map_err(|err| {
       match err {
          Error::PluginUrl { .. } => {

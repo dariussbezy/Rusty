@@ -423,6 +423,26 @@ fn is_color(key: Key) -> bool {
    COLOR_KEYS.iter().any(|prop| prop.key() == key)
 }
 
+/// The same keys as style maps name them, which carry strings, not keys.
+const COLOR_NAMES: [&str; 16] = [
+   "background",
+   "backgroundColor",
+   "activeBackground",
+   "color",
+   "tint",
+   "tintColor",
+   "borderColor",
+   "scrimColor",
+   "handleColor",
+   "placeholderColor",
+   "navScrimColor",
+   "elevationColor",
+   "fallback",
+   "bg",
+   "focusBorderColor",
+   "activeBorderColor",
+];
+
 /// Recolors the colors nested in shadows, blurs and text spans.
 fn recolor_nested(theme: &ColorTheme, value: &mut Value, cache: &mut HashMap<u32, u32>) -> bool {
    match value {
@@ -441,6 +461,17 @@ fn recolor_nested(theme: &ColorTheme, value: &mut Value, cache: &mut HashMap<u32
          let mut changed = false;
          for item in items {
             changed |= recolor_nested(theme, item, cache);
+         }
+         changed
+      },
+      Value::Map(pairs) => {
+         let mut changed = false;
+         for (name, field) in pairs.iter_mut() {
+            changed |= if COLOR_NAMES.contains(&name.as_str()) {
+               recolor_value(theme, field, cache)
+            } else {
+               recolor_nested(theme, field, cache)
+            };
          }
          changed
       },

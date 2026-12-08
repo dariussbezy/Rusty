@@ -156,13 +156,28 @@ pub fn filter_dispatch(frame: &[u8]) -> Action {
             && !screen.stack.is_empty()
             && Some(*node) == screen.navigator_id()
          {
-            let index = payload
-               .field(Prop::INDEX.key())
-               .and_then(Value::as_i32)
-               .and_then(|index| usize::try_from(index).ok());
-            Some(Job::NavigateTo(
-               index.unwrap_or_else(|| state.page_index().saturating_sub(1)),
-            ))
+            let index = payload.field(Prop::INDEX.key()).and_then(Value::as_i32);
+            let rust_last = screen
+               .rust_pages()
+               .map_or(0, <[i32]>::len)
+               .saturating_sub(1);
+            // Going back past phoenix's pages, or closing Settings outright
+            // (a negative index), is Discord's own navigation too: phoenix
+            // drops its pages and Rust still hears it. Swallowing it left
+            // Rust thinking Settings was open, so it showed Settings again.
+            let past_ours = index.is_some_and(|index| {
+               usize::try_from(index).map_or(true, |index| index < rust_last)
+            });
+            let target = index
+               .and_then(|index| usize::try_from(index).ok())
+               .unwrap_or_else(|| {
+                  if past_ours { 0 } else { state.page_index().saturating_sub(1) }
+               });
+            if past_ours {
+               jobs.push(Job::NavigateTo(target.min(rust_last)));
+               continue;
+            }
+            Some(Job::NavigateTo(target))
          } else if let Some(field) = state.field(*node) {
             if *event == Prop::CHANGE_TEXT.key() {
                text_of(payload).map(|text| Job::Draft(field, text))

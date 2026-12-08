@@ -38,6 +38,7 @@ use crate::settings::{
    PluginFilter,
    PluginSort,
    Press,
+   ReloadFor,
    cards::{
       BLURPLE,
       SURFACE,
@@ -65,6 +66,7 @@ use crate::settings::{
       template_color,
    },
    tree::{
+      Animate,
       Tree,
       text,
    },
@@ -95,6 +97,9 @@ const ICON_CIRCLE_CHECK: &str = "res://ic_mana_circle_check";
 const ICON_CIRCLE_X: &str = "res://ic_mana_circle_x";
 const ICON_TAG: &str = "res://ic_mana_tag";
 const ICON_HEART: &str = "res://ic_mana_heart";
+const ICON_ARROW_UP: &str = "res://ic_mana_arrow_small_up";
+const ICON_ARROW_DOWN: &str = "res://ic_mana_arrow_small_down";
+const ICON_COPY: &str = "res://ic_mana_copy";
 
 // ---------------------------------------------------------------------------
 // Building blocks, after Discord's design components Valenced uses.
@@ -309,11 +314,15 @@ fn icon_button(
 /// The switch of a switch row, alone.
 fn switch(on: bool, press: Press) -> Tree {
    let mut row_tree = switch_row(None, "", None, on, press, press);
-   row_tree
+   let mut wrap = row_tree
       .kids
       .first_mut()
       .and_then(|row| row.kids.pop())
-      .unwrap_or_else(|| spacer(0.0))
+      .unwrap_or_else(|| spacer(0.0));
+   // The row's 18 pt lead-in would add to the gap of the row it joins, while
+   // Valenced keeps 8 pt between a switch and the button beside it.
+   wrap.set(Prop::MARGIN, None);
+   wrap
 }
 
 fn checkbox(checked: bool) -> Tree {
@@ -837,7 +846,12 @@ fn listing_description(plugin: &Listed) -> String {
 }
 
 /// Valenced's Browse Plugins page.
-pub fn browse_sections(plugins: &[PluginInfo], filters: &Filters, search: &str) -> Vec<Tree> {
+pub fn browse_sections(
+   plugins: &[PluginInfo],
+   filters: &Filters,
+   search: &str,
+   kept: &[String],
+) -> Vec<Tree> {
    let mut problems = Vec::new();
    let mut loading = matches!(update::catalog(), Catalog::Unfetched | Catalog::Loading);
    if let Catalog::Failed(err) = update::catalog() {
@@ -855,8 +869,11 @@ pub fn browse_sections(plugins: &[PluginInfo], filters: &Filters, search: &str) 
    }
    let mut shown = listings()
       .into_iter()
-      // Browse only installs: installed plugins live on the Plugins page.
-      .filter(|(plugin, ..)| !plugins.iter().any(|other| other.name == plugin.name))
+      // Browse only installs: installed plugins live on the Plugins page,
+      // except those installed since Browse opened, to turn them on here.
+      .filter(|(plugin, ..)| {
+         kept.contains(&plugin.name) || !plugins.iter().any(|other| other.name == plugin.name)
+      })
       .filter(|(plugin, listing, _)| {
          let hidden = matches!(listing, Listing::Repo(repo, _)
             if repos::list().get(*repo).is_some_and(|repo| filters.hidden_repos.contains(&repo.url)));
@@ -943,6 +960,11 @@ pub fn browse_sections(plugins: &[PluginInfo], filters: &Filters, search: &str) 
 }
 
 fn last_checked_text() -> String {
+   // The running check's step, or what the last one found, as Valenced's
+   // "All plugins up to date!".
+   if let Some(line) = update::status() {
+      return line;
+   }
    let Some(at) = update::last_checked() else {
       return "Not checked since Discord started".to_owned();
    };
@@ -956,6 +978,65 @@ fn last_checked_text() -> String {
       _ => format!("{} h ago", ago / 3600),
    };
    format!("Last checked: {when}")
+}
+
+/// Valenced's "View updates" row, while the last check found any.
+fn pending_updates_row() -> Option<Tree> {
+   let found = update::found()?;
+   let count = found.plugins.len() + usize::from(found.loader.is_some());
+   (count > 0).then(|| {
+      nav_row(
+         ICON_DOWNLOAD,
+         "View updates",
+         &format!("{count} update{} available", if count == 1 { "" } else { "s" }),
+         Press::Show(Overlay::Updates),
+      )
+   })
+}
+
+/// Valenced's note under Updates when some plugins are kept at their version.
+fn paused_note() -> Tree {
+   let paused = phoenix_runtime::plugins()
+      .iter()
+      .filter(|plugin| repos::held(&plugin.name))
+      .count();
+   if paused == 0 {
+      return spacer_block(0.0);
+   }
+   text_fill(
+      &format!(
+         "Updates are paused for {paused} plugin{}.",
+         if paused == 1 { "" } else { "s" }
+      ),
+      14.0,
+      500,
+      Color::Muted.argb(),
+   )
+}
+
+/// The updates the last check found, with Update all.
+fn updates_sheet() -> Tree {
+   let found = update::found();
+   let mut rows = Vec::new();
+   if let Some(found) = &found {
+      if let Some(version) = &found.loader {
+         rows.push(table_row(Some(ICON_RUSTY), "Rusty", Some(&**version), None, None));
+      }
+      for name in &found.plugins {
+         rows.push(table_row(Some(ICON_PLUGIN), &display_name(name), None, None, None));
+      }
+   }
+   if rows.is_empty() {
+      return sheet(vec![
+         sheet_title("Updates"),
+         centered_text("All plugins up to date!", 16.0, 500, Color::Muted.argb()),
+      ]);
+   }
+   sheet(vec![
+      sheet_title("Updates"),
+      button("Update all", Some(ICON_DOWNLOAD), Variant::Primary, true, Press::ApplyUpdate),
+      section("", rows),
+   ])
 }
 
 /// Valenced's Advanced page: add a repository, the repositories, updates.
@@ -984,14 +1065,14 @@ pub fn advanced_sections(repo_draft: &str, install_draft: &str) -> Vec<Tree> {
          Fetch::Failed(_) => "Didn't load".to_owned(),
          Fetch::Unfetched | Fetch::Loading => "Loading...".to_owned(),
       };
-      let trailing = inline(10.0, vec![
+      let trailing = inline(8.0, vec![
          icon_button(
             ICON_MORE,
-            "Remove repository",
+            "More",
             Variant::Secondary,
-            36.0,
+            32.0,
             false,
-            Press::Show(Overlay::ConfirmRemoveRepo(index)),
+            Press::Show(Overlay::RepoOptions(index)),
          ),
          switch(repos::enabled(&repo.url), Press::ToggleRepo(index)),
       ]);
@@ -1036,7 +1117,11 @@ pub fn advanced_sections(repo_draft: &str, install_draft: &str) -> Vec<Tree> {
             None,
             Some(Press::RefreshRepos),
          ),
-      ]),
+      ]
+      .into_iter()
+      .chain(pending_updates_row())
+      .collect()),
+      paused_note(),
       section("Install", vec![
          text_field(
             Field::Install,
@@ -1046,9 +1131,9 @@ pub fn advanced_sections(repo_draft: &str, install_draft: &str) -> Vec<Tree> {
             InputKind::Text,
          ),
          table_row(
-            Some(ICON_FILE),
-            "Install from a file",
-            Some("A .js or .wasm plugin"),
+            Some(ICON_DOWNLOAD),
+            "Install from file",
+            Some("A .zip, .js or .wasm plugin"),
             None,
             Some(Press::PickFile),
          ),
@@ -1119,6 +1204,24 @@ fn alert_button(text_value: &str, variant: Variant, press: Press) -> Tree {
       vec![inner],
    );
    pressable(outer, text_value, press)
+}
+
+/// Makes `tree` enter from `from` (its own props with these replaced) to its
+/// own props, on the motion program Discord's own animated views run.
+fn entering(mut tree: Tree, from: &[(Prop, Value)]) -> Tree {
+   let (_, program) = super::batch::switch_worklets();
+   let mut other = tree.props.clone();
+   for (key, value) in from {
+      other.retain(|(existing, _)| existing != key);
+      other.push((*key, value.clone()));
+   }
+   tree.animate = Some(Animate {
+      worklet: program,
+      other,
+      flipped: true,
+      spring: phoenix_ui_mobile::motion::Spring::SWITCH,
+   });
+   tree
 }
 
 /// Discord's own alert, as captured from Phoenix iOS ("Delete Message"): a
@@ -1225,7 +1328,19 @@ fn alert(title: &str, content: Vec<Tree>, actions: Vec<Tree>) -> Tree {
          (prop!("align"), Value::Str("center".to_owned())),
          (prop!("justify"), Value::Str("center".to_owned())),
       ],
-      vec![card],
+      // The scrim fades in while the card grows into place, as Discord's do.
+      vec![entering(
+         node(
+            ViewKind::View,
+            vec![
+               (prop!("direction"), Value::Str("column".to_owned())),
+               (prop!("width"), Value::Str("fill".to_owned())),
+               (prop!("align"), Value::Str("center".to_owned())),
+            ],
+            vec![card],
+         ),
+         &[(prop!("opacity"), Value::F64(0.0)), (prop!("scale"), Value::F64(0.92))],
+      )],
    );
    let mut modal = node(
       ViewKind::Modal,
@@ -1240,11 +1355,153 @@ fn alert(title: &str, content: Vec<Tree>, actions: Vec<Tree>) -> Tree {
             (prop!("width"), Value::Str("fill".to_owned())),
             (Prop::HEIGHT, Value::Str("fill".to_owned())),
          ],
-         vec![fill(Vec::new(), vec![scrim]), content],
+         vec![
+            entering(fill(Vec::new(), vec![scrim]), &[(prop!("opacity"), Value::F64(0.0))]),
+            content,
+         ],
       )],
    );
    modal.press = Some(Press::CloseOverlay);
    modal
+}
+
+/// One entry of an action sheet: icon, label, whether it is destructive, and
+/// what pressing it does.
+struct SheetItem<'a> {
+   icon:   &'a str,
+   label:  &'a str,
+   danger: bool,
+   press:  Press,
+}
+
+/// Discord's action sheet, as captured from a message long-press on Phoenix
+/// iOS: rounded groups of rows split by hairlines, under the sheet's title.
+fn action_sheet(title: &str, groups: Vec<Vec<SheetItem<'_>>>) -> Tree {
+   const ROW: i64 = 345_479_071;
+   const TEXT: i64 = 4_294_704_123;
+   const DANGER: i64 = 4_294_475_386;
+   const DIVIDER: i64 = 530_028_447;
+   let groups = groups
+      .into_iter()
+      .map(|items| {
+         let count = items.len();
+         let mut kids = Vec::new();
+         for (at, item) in items.into_iter().enumerate() {
+            if at > 0 {
+               kids.push(node(
+                  ViewKind::View,
+                  vec![
+                     (Prop::PADDING, Value::Rect([56.0, 0.0, 0.0, 0.0])),
+                     (Prop::MARGIN, Value::Rect([0.0, -1.0, 0.0, 0.0])),
+                     (Prop::HEIGHT, Value::F64(1.0)),
+                  ],
+                  vec![node(
+                     ViewKind::View,
+                     vec![
+                        (Prop::HEIGHT, Value::F64(1.0)),
+                        (prop!("width"), Value::Str("fill".to_owned())),
+                        (prop!("background"), Value::I64(DIVIDER)),
+                     ],
+                     Vec::new(),
+                  )],
+               ));
+            }
+            let color = if item.danger { DANGER } else { TEXT };
+            let mut glyph = icon(item.icon, 24.0, color);
+            glyph.set(Prop::MARGIN, Some(Value::Rect([4.0, 4.0, 16.0, 4.0])));
+            let mut text_node = label(item.label, 16.0, 500, color);
+            text_node.set(Prop::LINE_HEIGHT, Some(Value::F64(20.0)));
+            let inner = node(
+               ViewKind::View,
+               vec![
+                  (prop!("direction"), Value::Str("row".to_owned())),
+                  (Prop::PADDING, Value::Rect([12.0, 12.0, 12.0, 12.0])),
+                  (prop!("width"), Value::Str("fill".to_owned())),
+                  (prop!("minHeight"), Value::F64(56.0)),
+                  (prop!("align"), Value::Str("center".to_owned())),
+               ],
+               vec![glyph, grow(text_node)],
+            );
+            let mut props = vec![
+               (prop!("direction"), Value::Str("column".to_owned())),
+               (prop!("width"), Value::Str("fill".to_owned())),
+               (prop!("background"), Value::I64(ROW)),
+               (prop!("activeBackground"), Value::I64(template_color(0xFF2E_2E35))),
+               (prop!("pressDelay"), Value::I32(130)),
+            ];
+            let radius = Value::F64(12.0);
+            if at == 0 {
+               props.push((prop!("radiusTopLeft"), radius.clone()));
+               props.push((prop!("radiusTopRight"), radius.clone()));
+            }
+            if at + 1 == count {
+               props.push((prop!("radiusBottomLeft"), radius.clone()));
+               props.push((prop!("radiusBottomRight"), radius));
+            }
+            kids.push(pressable(node(ViewKind::View, props, vec![inner]), item.label, item.press));
+         }
+         node(
+            ViewKind::View,
+            vec![
+               (prop!("direction"), Value::Str("column".to_owned())),
+               (prop!("width"), Value::Str("fill".to_owned())),
+               (prop!("align"), Value::Str("stretch".to_owned())),
+               (Prop::RADIUS, Value::F64(12.0)),
+               (prop!("clip"), Value::Bool(true)),
+            ],
+            kids,
+         )
+      })
+      .collect::<Vec<_>>();
+   let mut kids = vec![sheet_title(title)];
+   kids.extend(groups);
+   sheet(kids)
+}
+
+/// Valenced's repository menu.
+fn repo_options_sheet(index: usize, label_text: &str, count: usize) -> Tree {
+   let mut moves = Vec::new();
+   if index > 0 {
+      moves.push(SheetItem {
+         icon:   ICON_ARROW_UP,
+         label:  "Move up",
+         danger: false,
+         press:  Press::MoveRepo(index, true),
+      });
+   }
+   if index + 1 < count {
+      moves.push(SheetItem {
+         icon:   ICON_ARROW_DOWN,
+         label:  "Move down",
+         danger: false,
+         press:  Press::MoveRepo(index, false),
+      });
+   }
+   let mut groups = Vec::new();
+   if !moves.is_empty() {
+      groups.push(moves);
+   }
+   groups.push(vec![
+      SheetItem {
+         icon:   ICON_RELOAD,
+         label:  "Refresh",
+         danger: false,
+         press:  Press::RefreshRepo(index),
+      },
+      SheetItem {
+         icon:   ICON_COPY,
+         label:  "Copy URL",
+         danger: false,
+         press:  Press::CopyRepoUrl(index),
+      },
+      SheetItem {
+         icon:   ICON_TRASH,
+         label:  "Remove",
+         danger: true,
+         press:  Press::Show(Overlay::ConfirmRemoveRepo(index)),
+      },
+   ]);
+   action_sheet(label_text, groups)
 }
 
 fn confirm_text(lead: &str, strong: &str, tail: &str) -> Tree {
@@ -1645,6 +1902,34 @@ pub fn overlay(overlay: Overlay, plugins: &[PluginInfo], filters: &Filters) -> O
             )
          })
       },
+      Overlay::Updates => Some(updates_sheet()),
+      Overlay::RepoOptions(index) => {
+         let list = repos::list();
+         list.get(index)
+            .map(|repo| repo_options_sheet(index, &repo.label(), list.len()))
+      },
+      Overlay::ConfirmReload(reason) => {
+         let what = match reason {
+            ReloadFor::Colors => "The new colors reach every screen",
+            ReloadFor::Icons => "The new icons reach every screen",
+            ReloadFor::Font => "The new font reaches every screen",
+            ReloadFor::Theming => "Theme changes reach every screen",
+            ReloadFor::Plugins => "Plugin changes apply",
+         };
+         let how = if cfg!(target_os = "android") {
+            " once Discord reloads. Reload now?"
+         } else {
+            " once Discord reloads. Discord closes now, open it again from its icon."
+         };
+         Some(alert(
+            "Reload Discord?",
+            vec![confirm_text(what, "", how)],
+            vec![
+               alert_button("Reload", Variant::Primary, Press::Confirm(overlay)),
+               alert_button("Later", Variant::Secondary, Press::CloseOverlay),
+            ],
+         ))
+      },
       Overlay::ConfirmRemoveRepo(index) => {
          repos::list().get(index).map(|repo| {
             alert(
@@ -1717,9 +2002,9 @@ fn dot(color: u32) -> Tree {
    node(
       ViewKind::View,
       vec![
-         (prop!("width"), Value::F64(22.0)),
-         (Prop::HEIGHT, Value::F64(22.0)),
-         (Prop::RADIUS, Value::F64(11.0)),
+         (prop!("width"), Value::F64(18.0)),
+         (Prop::HEIGHT, Value::F64(18.0)),
+         (Prop::RADIUS, Value::F64(9.0)),
          (prop!("background"), Value::I64(i64::from(color))),
          (prop!("borderColor"), Value::I64(template_color(TRACK))),
          (prop!("borderWidth"), Value::F64(1.0)),
@@ -1744,11 +2029,23 @@ fn theme_card(icon_uri: &str, part: &str, name: &str, preview: Option<Tree>, pre
       label(part, 15.0, 500, Color::Muted.argb()),
       label(name, 22.0, 700, Color::Text.argb()),
    ];
-   kids.extend(preview);
+   // Every card keeps a preview line, so a row's two cards match.
+   kids.push(padded(
+      preview.unwrap_or_else(|| spacer_block(18.0)),
+      [0.0, 6.0, 0.0, 0.0],
+   ));
    let mut card = surface(kids, 16.0, 4.0, 18.0);
    card.set(prop!("width"), None);
    card.set(prop!("flex"), Some(Value::F64(1.0)));
+   card.set(prop!("minWidth"), Some(Value::F64(0.0)));
    pressable(card, part, press)
+}
+
+/// Two cards side by side at the same height.
+fn card_pair(left: Tree, right: Tree) -> Tree {
+   let mut pair = row(12.0, vec![left, right]);
+   pair.set(prop!("align"), Some(Value::Str("stretch".to_owned())));
+   pair
 }
 
 pub fn themes_sections() -> Vec<Tree> {
@@ -1759,42 +2056,55 @@ pub fn themes_sections() -> Vec<Tree> {
       if colors.id == "discord" { ICON_DISCORD } else { ICON_PALETTE },
       "Colors",
       colors.name,
-      Some(padded(dots(colors.dots), [0.0, 6.0, 0.0, 0.0])),
+      Some(dots(colors.dots)),
       Press::OpenThemeColors,
    );
+   let font = match crate::theming::font() {
+      1 => "System",
+      2 => "Imported",
+      _ => "Discord",
+   };
    let fonts_card = theme_card(
       ICON_DISCORD,
       "Fonts",
-      "Discord",
-      None,
+      font,
+      Some(label("Aa Bb Cc", 15.0, 500, Color::Muted.argb())),
       Press::OpenThemeFonts,
    );
    let icons_card = theme_card(
       if pack.is_some() { ICON_PALETTE } else { ICON_DISCORD },
       "Icons",
       pack.as_ref().map_or("Discord", |pack| pack.name.as_str()),
-      Some(padded(
-         inline(10.0, vec![
-            icon("res://ic_mana_home", 22.0, Color::Text.argb()),
-            icon("res://ic_mana_chat", 22.0, Color::Text.argb()),
-            icon("res://ic_mana_bell", 22.0, Color::Text.argb()),
-            icon("res://ic_mana_user", 22.0, Color::Text.argb()),
-            icon(ICON_SETTINGS, 22.0, Color::Text.argb()),
-         ]),
-         [0.0, 6.0, 0.0, 0.0],
-      )),
+      Some(inline(6.0, vec![
+         icon("res://ic_mana_home", 18.0, Color::Text.argb()),
+         icon("res://ic_mana_chat", 18.0, Color::Text.argb()),
+         icon("res://ic_mana_bell", 18.0, Color::Text.argb()),
+         icon("res://ic_mana_user", 18.0, Color::Text.argb()),
+         icon(ICON_SETTINGS, 18.0, Color::Text.argb()),
+      ])),
       Press::OpenThemeIcons,
    );
-   let emojis_card = theme_card(ICON_DISCORD, "Emojis", "Discord", None, Press::EmojiPacks);
+   let emojis_card = theme_card(
+      ICON_DISCORD,
+      "Emojis",
+      "Discord",
+      Some(label(
+         "\u{1F600} \u{1F44D} \u{2764}\u{FE0F} \u{1F525}",
+         15.0,
+         500,
+         Color::Text.argb(),
+      )),
+      Press::EmojiPacks,
+   );
    let disabled = crate::theming::disabled();
    let mut sections = vec![
-      column(14.0, vec![
-         row(14.0, vec![colors_card, fonts_card]),
-         row(14.0, vec![icons_card, emojis_card]),
+      column(12.0, vec![
+         card_pair(colors_card, fonts_card),
+         card_pair(icons_card, emojis_card),
       ]),
       text_fill(
-         "Themes change Discord's colors, icons and font. They apply as Discord redraws its \
-          screens; restart Discord to apply them everywhere.",
+         "Themes change Discord's colors, icons and font. Discord asks to reload when a \
+          change needs it to reach every screen.",
          16.0,
          400,
          Color::Muted.argb(),

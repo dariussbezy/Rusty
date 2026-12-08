@@ -281,7 +281,6 @@ impl Settings {
             | Press::ImportFont
             | Press::ResetThemes
             | Press::ToggleTheming
-            | Press::ApplyUpdate
             | Press::RefreshRepos
             | Press::AddRepo
             | Press::RestoreRepo
@@ -291,6 +290,17 @@ impl Settings {
          | Job::Submit(Field::Install | Field::AddRepo | Field::IconPack | Field::Setting(..)) => {
             self.rerender_all(None)
          },
+         // A repository menu's entries close it.
+         Job::Press(
+            Press::MoveRepo(..)
+            | Press::RefreshRepo(_)
+            | Press::CopyRepoUrl(_)
+            | Press::ApplyUpdate,
+         ) => {
+            self.overlay = None;
+            self.rerender_all(None)
+         },
+         Job::Press(Press::ReloadDiscord) => Vec::new(),
          Job::Press(Press::Show(overlay)) => {
             self.overlay = Some(overlay);
             self.rerender_all(None)
@@ -352,6 +362,7 @@ impl Settings {
          Job::Press(Press::OpenPlugin(index)) => self.open_fresh(PageKind::Plugin(index)),
          Job::Press(Press::OpenInstall) => {
             self.install_status = None;
+            self.browse_kept.clear();
             self.open_fresh(PageKind::Install)
          },
          Job::Press(Press::EditCode(index)) => self.open_fresh(PageKind::Code(index)),
@@ -445,7 +456,12 @@ impl Settings {
          PageKind::Install => {
             (
                "Browse Plugins".to_owned(),
-               browse_sections(&self.plugins, &self.filters, self.draft(Field::SearchBrowse)),
+               browse_sections(
+                  &self.plugins,
+                  &self.filters,
+                  self.draft(Field::SearchBrowse),
+                  &self.browse_kept,
+               ),
             )
          },
          PageKind::Code(index) => {

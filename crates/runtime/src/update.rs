@@ -911,9 +911,15 @@ pub fn check_and_notify() {
       }
    }
    if let Some(update) = found() {
-      // Plugins update on their own unless the user turned that off. A newer
-      // loader still needs the user, since it comes as a new IPA or APK.
-      if auto_update() && update.loader.is_none() && !update.plugins.is_empty() {
+      // Plugins update on their own unless the user turned that off, and so
+      // does Rusty where it can replace itself in-app (Android). Elsewhere a
+      // newer Rusty comes as a new IPA, which the notice points to.
+      let in_app = loader_updates().in_app();
+      let wanted = match update.loader {
+         Some(_) => in_app,
+         None => !update.plugins.is_empty(),
+      };
+      if auto_update() && wanted {
          apply();
       } else {
          announce(&update);
@@ -939,8 +945,8 @@ pub fn check_now() {
             let (line, toast) = loader_updates().development_note().map_or_else(
                || {
                   (
-                     format!("Rusty {VERSION} is up to date."),
-                     "Rusty is up to date",
+                     "All plugins up to date!".to_owned(),
+                     "All plugins are up to date",
                   )
                },
                |note| {
@@ -982,7 +988,7 @@ pub fn apply() {
       let Some(update) = update else {
          log::info!("update apply: up to date ({VERSION})");
          drop(slot);
-         crate::toast("Rusty is up to date");
+         crate::toast("All plugins are up to date");
          return;
       };
       // The site's plugins are built against its loader and can call API this

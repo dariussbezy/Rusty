@@ -467,6 +467,34 @@ pub fn remove(url: &str) -> Result<(), RepoError> {
    Ok(())
 }
 
+/// Moves repository `url` one place up (`up`) or down the list, which orders
+/// Browse and decides which repository's copy of a plugin wins.
+pub fn move_by(url: &str, up: bool) -> Result<(), RepoError> {
+   let path = home_file(LIST_FILE).ok_or(RepoError::NotStarted)?;
+   with_repos(|repos| {
+      let Some(from) = repos.iter().position(|repo| repo.url == url) else {
+         return Ok::<_, RepoError>(());
+      };
+      let to = if up { from.checked_sub(1) } else { Some(from + 1) };
+      let Some(to) = to.filter(|to| *to < repos.len()) else {
+         return Ok(());
+      };
+      repos.swap(from, to);
+      let urls = repos
+         .iter()
+         .map(|repo| repo.url.clone())
+         .collect::<Vec<_>>();
+      write_json(&path, &urls)
+   })?;
+   crate::refresh_settings();
+   Ok(())
+}
+
+/// Fetches repository `url`'s index again, in the background.
+pub fn refresh(url: &str) {
+   fetch(url);
+}
+
 /// Fetches repository `url`'s index in the background.
 fn fetch(url: &str) {
    let set = |url: &str, state: Fetch| {

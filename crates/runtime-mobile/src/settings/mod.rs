@@ -128,6 +128,22 @@ enum Overlay {
    ConfirmUninstall(usize),
    ConfirmClearData(usize),
    ConfirmRemoveRepo(usize),
+   /// Valenced's repository menu: move, refresh, copy, remove.
+   RepoOptions(usize),
+   /// The updates the last check found, and Update all.
+   Updates,
+   /// Asks to reload Discord for a change that applies everywhere only then.
+   ConfirmReload(ReloadFor),
+}
+
+/// What a reload would apply, for the dialog's text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReloadFor {
+   Colors,
+   Icons,
+   Font,
+   Theming,
+   Plugins,
 }
 
 /// Plugins are named by their index in [`phoenix_runtime::plugins`] as of the
@@ -159,6 +175,13 @@ enum Press {
    Confirm(Overlay),
    /// Fetches every repository's index again.
    RefreshRepos,
+   /// A repository's menu entries, by its index in
+   /// [`phoenix_runtime::repos::list`].
+   MoveRepo(usize, bool),
+   RefreshRepo(usize),
+   CopyRepoUrl(usize),
+   /// Reloads Discord: Android relaunches it, iOS closes it to reopen.
+   ReloadDiscord,
    /// Turns a repository on or off, by its index in
    /// [`phoenix_runtime::repos::list`].
    ToggleRepo(usize),
@@ -362,6 +385,9 @@ struct Settings {
    /// The sheet or dialog over the top page.
    overlay:        Option<Overlay>,
    filters:        Filters,
+   /// Plugins installed from Browse since it opened, which stay listed there
+   /// to be turned on until Browse opens again, as on Valenced.
+   browse_kept:    Vec<String>,
 }
 
 static SETTINGS: LazyLock<Mutex<Settings>> = LazyLock::new(|| {
@@ -382,6 +408,7 @@ static SETTINGS: LazyLock<Mutex<Settings>> = LazyLock::new(|| {
       force_seq:      1 << 40,
       install_status: None,
       overlay:        None,
+      browse_kept:    Vec::new(),
       filters:        Filters {
          plugins:        vec![PluginFilter::Configurable],
          match_all:      true,
@@ -477,8 +504,9 @@ pub fn start() {
       phoenix_runtime::update::check_and_notify();
       crate::discord_update::check();
    });
+   // Plugins update on their own here too; a newer Rusty shows its notice.
    #[cfg(not(target_os = "android"))]
-   phoenix_runtime::update::check();
+   thread::spawn(phoenix_runtime::update::check_and_notify);
 }
 
 /// Opens the Discord update page on the worker, over the main page.

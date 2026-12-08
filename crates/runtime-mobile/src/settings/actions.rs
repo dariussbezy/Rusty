@@ -17,6 +17,7 @@ use crate::settings::{
    LOG_QUEUED,
    Overlay,
    Press,
+   ReloadFor,
    layout,
    settings,
 };
@@ -29,6 +30,12 @@ fn toast(message: &str) {
    if let Err(err) = crate::picker::toast(message) {
       log::warn!("toast {message:?}: {err}");
    }
+}
+
+/// Asks to reload Discord, for a change that reaches every screen only then.
+/// The dialog opens over the page the press came from.
+fn ask_reload(reason: ReloadFor) {
+   settings().overlay = Some(Overlay::ConfirmReload(reason));
 }
 
 /// Makes the runtime calls `job` asks for. They take the engine lock, so they
@@ -196,6 +203,32 @@ fn press(pressed: Press) {
          repos::fetch_all(true);
          toast("Refreshing repositories");
       },
+      Press::MoveRepo(index, up) => {
+         if let Some(repo) = repos::list().into_iter().nth(index)
+            && let Err(err) = repos::move_by(&repo.url, up)
+         {
+            toast(&format!("Couldn't move {}: {err}", repo.label()));
+         }
+      },
+      Press::RefreshRepo(index) => {
+         if let Some(repo) = repos::list().into_iter().nth(index) {
+            repos::refresh(&repo.url);
+            toast(&format!("Refreshing {}", repo.label()));
+         }
+      },
+      Press::CopyRepoUrl(index) => {
+         if let Some(repo) = repos::list().into_iter().nth(index) {
+            match crate::picker::copy(&repo.url) {
+               Ok(()) => toast("Copied to clipboard"),
+               Err(err) => toast(&format!("Couldn't copy: {err}")),
+            }
+         }
+      },
+      Press::ReloadDiscord => {
+         if let Err(err) = crate::relaunch() {
+            toast(&format!("Couldn't reload Discord: {err}"));
+         }
+      },
       Press::ToggleRepo(index) => {
          if let Some(repo) = repos::list().into_iter().nth(index)
             && let Err(err) = repos::set_enabled(&repo.url, !repos::enabled(&repo.url))
@@ -240,22 +273,35 @@ fn press(pressed: Press) {
       Press::ToggleCapture => crate::capture::set_enabled(!crate::capture::enabled()),
       Press::PickColors(index) => {
          if let Some(theme) = crate::theming::COLOR_THEMES.get(index) {
+            let changed = crate::theming::colors().id != theme.id;
             crate::theming::set_colors(theme.id);
-            toast(&format!(
-               "{} applied. Restart Discord to apply it everywhere.",
-               theme.name
-            ));
+            if changed {
+               ask_reload(ReloadFor::Colors);
+            }
          }
       },
-      Press::PickIconPack(index) => crate::theming::set_icon_pack(index),
-      Press::RemoveIconPack(index) => crate::theming::remove_icon_pack(index),
+      Press::PickIconPack(index) => {
+         let changed = crate::theming::icon_pack() != index;
+         crate::theming::set_icon_pack(index);
+         if changed {
+            ask_reload(ReloadFor::Icons);
+         }
+      },
+      Press::RemoveIconPack(index) => {
+         let active = crate::theming::icon_pack() == Some(index);
+         crate::theming::remove_icon_pack(index);
+         if active {
+            ask_reload(ReloadFor::Icons);
+         }
+      },
       Press::AddIconPack => submit(Field::IconPack),
       Press::ResetThemes => {
          crate::theming::reset();
-         toast("Back to Discord's colors and icons");
+         ask_reload(ReloadFor::Theming);
       },
       Press::ToggleTheming => {
          crate::theming::set_disabled(!crate::theming::disabled());
+         ask_reload(ReloadFor::Theming);
       },
       Press::EmojiPacks => toast("Emoji packs aren't supported on Phoenix yet"),
       Press::PickFont(face) => pick_font(face),
@@ -329,10 +375,11 @@ fn confirm(overlay: Overlay) {
             toast("That plugin is no longer listed");
             return;
          };
-         installed(
-            phoenix_runtime::update::install_item(&item),
-            &layout::display_name(&item.name),
-         );
+         let result = phoenix_runtime::update::install_item(&item);
+         if let Ok(done) = &result {
+            settings().browse_kept.push(done.name.clone());
+         }
+         installed(result, &layout::display_name(&item.name));
       },
       Overlay::ConfirmUninstall(index) => {
          if let Some(plugin) = plugin(index) {
@@ -363,7 +410,16 @@ fn confirm(overlay: Overlay) {
             }
          }
       },
-      Overlay::PluginOptions(_) | Overlay::ListingDetails(_) | Overlay::Filters(_) => {},
+      Overlay::ConfirmReload(_) => {
+         if let Err(err) = crate::relaunch() {
+            toast(&format!("Couldn't reload Discord: {err}"));
+         }
+      },
+      Overlay::PluginOptions(_)
+      | Overlay::ListingDetails(_)
+      | Overlay::Filters(_)
+      | Overlay::RepoOptions(_)
+      | Overlay::Updates => {},
    }
 }
 
@@ -399,14 +455,14 @@ fn pick_font(face: u8) {
    crate::theming::set_font(face);
    let face = match face {
       0 => {
-         toast("Discord's font comes back after Discord restarts");
+         ask_reload(ReloadFor::Font);
          return;
       },
       1 => crate::fonts::Face::System,
       _ => crate::fonts::Face::Imported,
    };
    match crate::fonts::apply("rusty", face) {
-      Ok(()) => toast("Font set. Text on screen changes after Discord restarts."),
+      Ok(()) => ask_reload(ReloadFor::Font),
       Err(err) => toast(&format!("Couldn't set the font: {err}")),
    }
 }

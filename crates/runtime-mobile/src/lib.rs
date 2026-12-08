@@ -25,6 +25,23 @@ mod js;
 mod patches;
 mod picker;
 mod settings;
+
+/// Reloads Discord to apply what only a fresh start applies everywhere.
+/// Android relaunches it in place, like Valenced's reload. iOS gives apps no
+/// way to relaunch themselves, so Discord closes and opens again from its icon.
+pub fn relaunch() -> Result<(), String> {
+   #[cfg(target_os = "android")]
+   {
+      install::restart()
+   }
+   #[cfg(not(target_os = "android"))]
+   {
+      // SAFETY: signals this process only. SIGKILL skips Discord's teardown,
+      // which could hang or report a crash.
+      unsafe { libc::kill(libc::getpid(), libc::SIGKILL) };
+      Ok(())
+   }
+}
 mod socket;
 #[cfg(target_os = "android")] mod staff;
 #[cfg(target_os = "android")] mod store;
@@ -347,9 +364,8 @@ impl Platform for Mobile {
       fonts::apply(plugin, face).map_err(phoenix_runtime::LookError::Failed)
    }
 
-   #[cfg(target_os = "android")]
    fn restart(&self) -> Result<(), phoenix_runtime::LookError> {
-      install::restart().map_err(phoenix_runtime::LookError::Failed)
+      relaunch().map_err(phoenix_runtime::LookError::Failed)
    }
 
    fn copy(&self, text: &str) -> Result<(), UiRefusal> {

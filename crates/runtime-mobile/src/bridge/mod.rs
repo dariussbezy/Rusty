@@ -207,7 +207,13 @@ pub fn ready() -> bool {
 /// thread.
 pub fn apply_ops(batch: &[u8]) -> bool {
    let mut frame = vec![0; 4];
-   frame.extend_from_slice(batch);
+   // Batches sent from here skip the sinks, so they take the theme here, the
+   // way Discord's own batches take it in the patch sink.
+   let themed = crate::theming::active()
+      .then(|| phoenix_ui_mobile::decode(batch).ok())
+      .flatten()
+      .and_then(|mut ops| crate::theming::apply(&mut ops).then(|| phoenix_ui_mobile::encode(&ops)));
+   frame.extend_from_slice(themed.as_deref().unwrap_or(batch));
    let _guard = UI_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
    invoke(&frame)
 }

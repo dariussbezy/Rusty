@@ -188,6 +188,11 @@ impl Sink for PatchSink {
       // A rewrite below may add or drop word lists, which would point the
       // batch's later patches at other lists.
       if !phoenix_ui_mobile::resolve_word_patches(&mut ops) {
+         // Recoloring only changes values, never word lists, so the theme
+         // still applies to a batch the patches must leave alone.
+         if themed && crate::theming::apply(&mut ops) {
+            return Action::Replace(encode(&ops));
+         }
          log::warn!("patches: a word patch did not resolve, leaving the batch as sent");
          return Action::Pass;
       }
