@@ -50,7 +50,17 @@ jobs:
       - if: inputs.clippy != false
         run: cargo clippy --release --target aarch64-apple-ios -p phoenix-loader
       - if: github.event_name == 'push' || inputs.artifact
-        run: cargo build --release --target aarch64-apple-ios -p phoenix-loader
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build --release --target aarch64-apple-ios -p phoenix-loader --message-format=short 2>&1 | tee build.log
+      # Logs need a sign-in, annotations don't: show compile errors there.
+      - if: failure()
+        shell: bash
+        run: |
+          grep -E '^[^ ]+:[0-9]+:[0-9]+: error' build.log | head -40 | while IFS= read -r line; do
+            echo "::error::$line"
+          done
       - if: github.event_name == 'push' || inputs.artifact
         run: codesign --force --sign - target/aarch64-apple-ios/release/libphoenix.dylib
       - if: github.event_name == 'push' || inputs.artifact
