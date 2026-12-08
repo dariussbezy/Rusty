@@ -661,6 +661,17 @@ pub fn main_sections() -> Vec<Tree> {
          table_row(Some(ICON_PLUGIN), "wasmtime", Some("51.0 (Pulley)"), None, None),
       ]),
       section("Actions", vec![
+         table_row(
+            Some(ICON_RELOAD),
+            "Reload Discord",
+            Some(if cfg!(target_os = "android") {
+               "Restarts Discord in place."
+            } else {
+               "Closes Discord; open it again from its icon."
+            }),
+            None,
+            Some(Press::Show(Overlay::ConfirmReload(ReloadFor::Plugins))),
+         ),
          table_row(Some(ICON_RELOAD), "Reload Plugins", None, None, Some(Press::ReloadAll)),
          table_row(
             Some(ICON_SHIELD),
@@ -1914,16 +1925,17 @@ pub fn overlay(overlay: Overlay, plugins: &[PluginInfo], filters: &Filters) -> O
             ReloadFor::Icons => "The new icons reach every screen",
             ReloadFor::Font => "The new font reaches every screen",
             ReloadFor::Theming => "Theme changes reach every screen",
-            ReloadFor::Plugins => "Plugin changes apply",
+            ReloadFor::Plugins => "Discord and every plugin start fresh",
          };
+         let when = if reason == ReloadFor::Plugins { "." } else { " once Discord reloads." };
          let how = if cfg!(target_os = "android") {
-            " once Discord reloads. Reload now?"
+            format!("{when} Reload now?")
          } else {
-            " once Discord reloads. Discord closes now, open it again from its icon."
+            format!("{when} Discord closes now, open it again from its icon.")
          };
          Some(alert(
             "Reload Discord?",
-            vec![confirm_text(what, "", how)],
+            vec![confirm_text(what, "", &how)],
             vec![
                alert_button("Reload", Variant::Primary, Press::Confirm(overlay)),
                alert_button("Later", Variant::Secondary, Press::CloseOverlay),
