@@ -2,7 +2,11 @@
 
 use phoenix_runtime::{
    PluginInfo,
-   update::Catalog,
+   repos::Fetch,
+   update::{
+      Catalog,
+      Listed,
+   },
 };
 use phoenix_ui_mobile::{
    Prop,
@@ -16,6 +20,7 @@ use crate::settings::{
    ICON_FILE,
    ICON_PLUGIN,
    ICON_RELOAD,
+   ICON_UNINSTALL,
    Press,
    cards::{
       BLURPLE,
@@ -312,50 +317,100 @@ fn discord_item() -> Option<Tree> {
    None
 }
 
-/// The site's plugins, each with a switch that installs or uninstalls it.
+/// Rusty's own catalog, each plugin with a switch that installs or
+/// uninstalls it. Empty once loaded when Rusty lists no plugins yet.
 fn listed_rows(plugins: &[PluginInfo]) -> Vec<Tree> {
    let listed = match phoenix_runtime::update::catalog() {
-      Catalog::Unfetched | Catalog::Loading => {
-         return vec![button_row(
-            "Loading the plugin list...",
-            ICON_PLUGIN,
-            None,
-            false,
-         )];
-      },
-      Catalog::Failed(err) => {
-         let mut line = log_line(&[(
-            format!("The plugin list did not load: {err}"),
-            Color::Error.argb(),
-         )]);
-         line.set(Prop::FONT_FAMILY, None);
-         return vec![line];
-      },
+      Catalog::Unfetched | Catalog::Loading => return vec![loading_row()],
+      Catalog::Failed(err) => return vec![failed_line(&err)],
       Catalog::Loaded(listed) => listed,
    };
    listed
       .iter()
       .enumerate()
-      .map(|(index, plugin)| {
-         let present = plugins.iter().find(|other| other.name == plugin.name);
-         if !plugin.platform.supported() || present.is_some_and(|other| !other.state.supported()) {
-            return value_row(&plugin.name, "Unsupported");
-         }
-         let on = present.is_some_and(|other| other.installed || other.state.is_on());
-         let subtitle = plugin.warning.as_ref().map_or_else(
-            || plugin.description.clone(),
-            |warning| format!("{} \u{26A0} {warning}", plugin.description),
-         );
-         switch_row(
-            Some(ICON_PLUGIN),
-            &plugin.name,
-            Some(&subtitle),
-            on,
-            Press::Listed(index),
-            Press::Listed(index),
-         )
+      .map(|(index, plugin)| listed_row(plugin, plugins, Press::Listed(index)))
+      .collect()
+}
+
+fn loading_row() -> Tree {
+   button_row("Loading the plugin list...", ICON_PLUGIN, None, false)
+}
+
+fn failed_line(err: &str) -> Tree {
+   let mut line = log_line(&[(
+      format!("The plugin list did not load: {err}"),
+      Color::Error.argb(),
+   )]);
+   line.set(Prop::FONT_FAMILY, None);
+   line
+}
+
+fn listed_row(plugin: &Listed, plugins: &[PluginInfo], press: Press) -> Tree {
+   let present = plugins.iter().find(|other| other.name == plugin.name);
+   if !plugin.platform.supported() || present.is_some_and(|other| !other.state.supported()) {
+      return value_row(&plugin.name, "Unsupported");
+   }
+   let on = present.is_some_and(|other| other.installed || other.state.is_on());
+   let subtitle = plugin.warning.as_ref().map_or_else(
+      || plugin.description.clone(),
+      |warning| format!("{} \u{26A0} {warning}", plugin.description),
+   );
+   switch_row(Some(ICON_PLUGIN), &plugin.name, Some(&subtitle), on, press, press)
+}
+
+/// One section per repository, listing its plugins.
+fn repo_sections(plugins: &[PluginInfo]) -> Vec<Tree> {
+   phoenix_runtime::repos::list()
+      .iter()
+      .enumerate()
+      .map(|(repo_index, repo)| {
+         let rows = match &repo.state {
+            Fetch::Unfetched | Fetch::Loading => vec![loading_row()],
+            Fetch::Failed(err) => vec![failed_line(err)],
+            Fetch::Loaded(listed) => {
+               listed
+                  .iter()
+                  .enumerate()
+                  .filter(|(_, plugin)| plugin.platform.supported())
+                  .map(|(index, plugin)| {
+                     listed_row(plugin, plugins, Press::RepoListed(repo_index, index))
+                  })
+                  .collect()
+            },
+         };
+         section(&repo.label(), rows)
       })
       .collect()
+}
+
+/// The repositories, each removable, and a field that adds one.
+fn repos_section() -> Tree {
+   let mut rows = phoenix_runtime::repos::list()
+      .iter()
+      .enumerate()
+      .map(|(index, repo)| {
+         button_row(
+            &format!("Remove {}", repo.label()),
+            ICON_UNINSTALL,
+            Some(Press::RemoveRepo(index)),
+            false,
+         )
+      })
+      .collect::<Vec<_>>();
+   rows.push(button_row(
+      "Refresh repositories",
+      ICON_RELOAD,
+      Some(Press::RefreshRepos),
+      false,
+   ));
+   rows.push(text_field(
+      Field::AddRepo,
+      Some(ICON_PLUGIN),
+      "Repository URL or GitHub owner/repo",
+      "",
+      InputKind::Text,
+   ));
+   section("Repositories", rows)
 }
 
 fn debug_section() -> Tree {
@@ -388,8 +443,14 @@ fn debug_section() -> Tree {
 }
 
 pub fn install_sections(status: Option<&(String, i64)>, plugins: &[PluginInfo]) -> Vec<Tree> {
-   let mut sections = vec![
-      section("From Rusty", listed_rows(plugins)),
+   let rusty = listed_rows(plugins);
+   let mut sections = Vec::new();
+   if !rusty.is_empty() {
+      sections.push(section("Rusty Plugins", rusty));
+   }
+   sections.extend(repo_sections(plugins));
+   sections.extend([
+      repos_section(),
       section("From a URL", vec![text_field(
          Field::Install,
          Some(ICON_PLUGIN),
@@ -403,7 +464,7 @@ pub fn install_sections(status: Option<&(String, i64)>, plugins: &[PluginInfo]) 
          Some(Press::PickFile),
          false,
       )]),
-   ];
+   ]);
    if let Some((message, color)) = status {
       let mut line = log_line(&[(message.clone(), *color)]);
       line.set(Prop::FONT_FAMILY, None);

@@ -95,6 +95,13 @@ enum Press {
    /// Installs or uninstalls a plugin the site lists, by its index in
    /// [`phoenix_runtime::update::catalog`].
    Listed(usize),
+   /// Installs or uninstalls plugin `item` of repository `repo`, by their
+   /// indexes in [`phoenix_runtime::repos::list`].
+   RepoListed(usize, usize),
+   /// Removes a repository, by its index in [`phoenix_runtime::repos::list`].
+   RemoveRepo(usize),
+   /// Fetches every repository's index again.
+   RefreshRepos,
    Toggle(usize),
    Reload(usize),
    Uninstall(usize),
@@ -152,6 +159,8 @@ enum Job {
 enum Field {
    Eval,
    Install,
+   /// A plugin repository's address, added on submit.
+   AddRepo,
    /// A text or number setting, indexed like [`Press::Setting`].
    Setting(usize, usize),
    /// A plugin's code, by its index in [`phoenix_runtime::plugins`].
@@ -305,7 +314,7 @@ pub fn start() {
                   .collect::<Vec<_>>();
                state.drafts.retain(|field, _| {
                   match *field {
-                     Field::Eval | Field::Install => true,
+                     Field::Eval | Field::Install | Field::AddRepo => true,
                      Field::Setting(index, _) | Field::Code(index) => {
                         old.get(index)
                            .is_some_and(|name| names.get(index).is_some_and(|new| new == name))

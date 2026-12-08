@@ -250,10 +250,13 @@ impl Settings {
             | Press::Reload(_)
             | Press::ApplyUpdate
             | Press::Listed(_)
+            | Press::RepoListed(..)
+            | Press::RemoveRepo(_)
+            | Press::RefreshRepos
             | Press::StartDiscordUpdate,
          )
          | Job::Picked(_)
-         | Job::Submit(Field::Install | Field::Setting(..)) => self.rerender_all(None),
+         | Job::Submit(Field::Install | Field::AddRepo | Field::Setting(..)) => self.rerender_all(None),
          Job::Press(Press::OpenMain) => self.open_page(PageKind::Main),
          Job::Press(Press::OpenConsole) => {
             let mut ops = self.open_page(PageKind::Console);

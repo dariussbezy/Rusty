@@ -65,6 +65,17 @@ fn submit(field: Field) {
       Field::Install if !input.is_empty() => {
          installed(phoenix_runtime::install(input), input);
       },
+      Field::AddRepo if !input.is_empty() => {
+         settings().install_status = Some(match phoenix_runtime::repos::add(input) {
+            Ok(url) => {
+               (
+                  format!("Added {}.", phoenix_runtime::repos::label(&url)),
+                  Color::String.argb(),
+               )
+            },
+            Err(err) => (format!("Couldn't add the repository: {err}"), Color::Error.argb()),
+         });
+      },
       Field::Setting(index, at) => {
          let Some(plugin) = plugin(index) else {
             return;
@@ -93,7 +104,7 @@ fn submit(field: Field) {
          };
          phoenix_runtime::set_setting(&plugin.name, &setting.key, value);
       },
-      Field::Eval | Field::Install | Field::Code(_) => {},
+      Field::Eval | Field::Install | Field::AddRepo | Field::Code(_) => {},
    }
 }
 
@@ -163,6 +174,9 @@ fn press(pressed: Press) {
          }
       },
       Press::Listed(index) => listed(index),
+      Press::RepoListed(repo, item) => repo_listed(repo, item),
+      Press::RemoveRepo(index) => remove_repo(index),
+      Press::RefreshRepos => phoenix_runtime::repos::fetch_all(true),
       Press::CheckUpdates => check_updates(),
       Press::ApplyUpdate => {
          phoenix_runtime::update::apply();
@@ -179,7 +193,10 @@ fn press(pressed: Press) {
          phoenix_runtime::set_remote_shell_enabled(!phoenix_runtime::remote_shell_enabled());
       },
       Press::ToggleChannel => toggle_channel(),
-      Press::OpenInstall => phoenix_runtime::update::fetch_catalog(),
+      Press::OpenInstall => {
+         phoenix_runtime::update::fetch_catalog();
+         phoenix_runtime::repos::fetch_all(false);
+      },
       Press::StartDiscordUpdate => {
          #[cfg(target_os = "android")]
          crate::discord_update::start();
@@ -229,6 +246,34 @@ fn listed(index: usize) {
    let Some(plugin) = listed.get(index) else {
       return;
    };
+   flip(plugin);
+}
+
+/// Flips a switch on a repository's plugin, like [`listed`].
+fn repo_listed(repo: usize, item: usize) {
+   let repos = phoenix_runtime::repos::list();
+   let Some(phoenix_runtime::repos::Fetch::Loaded(listed)) = repos.get(repo).map(|repo| &repo.state)
+   else {
+      return;
+   };
+   if let Some(plugin) = listed.get(item) {
+      flip(plugin);
+   }
+}
+
+fn remove_repo(index: usize) {
+   let Some(repo) = phoenix_runtime::repos::list().into_iter().nth(index) else {
+      return;
+   };
+   settings().install_status = Some(match phoenix_runtime::repos::remove(&repo.url) {
+      Ok(()) => (format!("Removed {}.", repo.label()), Color::String.argb()),
+      Err(err) => (format!("Couldn't remove {}: {err}", repo.label()), Color::Error.argb()),
+   });
+}
+
+/// Installs an absent plugin from the catalog that lists it, uninstalls an
+/// installed one, and turns one bundled in the app, which cannot go, on or off.
+fn flip(plugin: &phoenix_runtime::update::Listed) {
    let present = settings()
       .plugins
       .iter()
@@ -237,7 +282,7 @@ fn listed(index: usize) {
    match present {
       None => {
          installed(
-            phoenix_runtime::update::install_listed(&plugin.name),
+            phoenix_runtime::update::install_item(plugin),
             &plugin.name,
          );
       },
