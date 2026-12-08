@@ -35,19 +35,13 @@ use crate::{
    bridge::Action,
    settings::{
       Entry,
-      ICON_PLUGIN,
       Job,
       Navigator,
       Press,
       Rows,
       Screen,
       Settings,
-      TITLE,
       WORKER,
-      rows::{
-         button_row,
-         section,
-      },
       settings,
       theme,
    },
@@ -187,7 +181,9 @@ pub fn filter_dispatch(frame: &[u8]) -> Action {
                (*event == prop!("layout").key() && width.is_some_and(super::cards::measured))
                   .then_some(Job::Refresh)
             } else {
-               (*event == Prop::PRESS.key()).then_some(Job::Press(press))
+               // Sheets and dialogs report being swiped or tapped away.
+               (*event == Prop::PRESS.key() || *event == prop!("dismiss").key())
+                  .then_some(Job::Press(press))
             }
          } else {
             continue;
@@ -231,14 +227,14 @@ fn text_of(payload: &Value) -> Option<String> {
 
 impl Settings {
    pub(super) fn entry_ops(&mut self) -> (Entry, Vec<Op>) {
-      let row = button_row(TITLE, ICON_PLUGIN, Some(Press::OpenMain), true);
-      let mut section = section("", vec![row]);
+      let mut section = super::layout::entry_section(&self.plugins);
       let mut ops = Vec::new();
       let root = self.build(&mut section, None, &mut ops);
       (
          Entry {
             root,
             ids: section.ids(),
+            tree: Some(section),
          },
          ops,
       )

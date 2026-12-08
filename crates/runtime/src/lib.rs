@@ -203,6 +203,36 @@ static STAFF: AtomicBool = AtomicBool::new(false);
 /// choices. Set by the platform before [`start`].
 static SAFE_MODE: AtomicBool = AtomicBool::new(false);
 
+/// Asks for one start with every plugin off, like Valenced's Recovery Mode.
+const RECOVERY_FILE: &str = "recovery-once";
+
+/// Starts Discord's next launch with every plugin off, once.
+pub fn request_recovery() -> Result<(), Error> {
+   let state = state().ok_or(Error::NotStarted)?;
+   let path = state.home.join(RECOVERY_FILE);
+   std::fs::write(&path, b"").map_err(|source| Error::Io { path, source })
+}
+
+/// Whether this start was asked to run in recovery mode, which it answers
+/// only once.
+fn take_recovery(home: &std::path::Path) -> bool {
+   let path = home.join(RECOVERY_FILE);
+   path.exists() && std::fs::remove_file(&path).is_ok()
+}
+
+/// Deletes plugin `name`'s saved data and restarts it.
+pub fn clear_data(name: &str) -> Result<(), Error> {
+   let state = state().ok_or(Error::NotStarted)?;
+   let path = state.storage_path(name);
+   match std::fs::remove_file(&path) {
+      Ok(()) => {},
+      Err(err) if err.kind() == std::io::ErrorKind::NotFound => {},
+      Err(source) => return Err(Error::Io { path, source }),
+   }
+   reload(name);
+   Ok(())
+}
+
 pub fn set_safe_mode(on: bool) {
    SAFE_MODE.store(on, Ordering::Release);
 }
@@ -1148,6 +1178,10 @@ pub fn start_hooked(
    };
    STATE.set(state).map_err(|_| Error::AlreadyStarted)?;
    let state = STATE.get().expect("STATE was set above");
+   if take_recovery(&state.home) {
+      log::warn!("recovery mode: every plugin stays off for this start");
+      set_safe_mode(true);
+   }
 
    let first_run = !state.choices_path().exists();
    platform.before_plugins(&state.home);

@@ -1,4 +1,5 @@
-//! The runtime calls behind presses, submits and picked files.
+//! The runtime calls behind presses, submits and picked files. Outcomes show
+//! as toasts, like Valenced's.
 
 use std::sync::atomic::Ordering;
 
@@ -7,21 +8,27 @@ use phoenix_runtime::{
    Control,
    PluginInfo,
    installer::Installed,
-   update::Catalog,
+   repos,
 };
 
 use crate::settings::{
    Field,
    Job,
    LOG_QUEUED,
+   Overlay,
    Press,
-   TITLE,
+   layout,
    settings,
-   theme::Color,
 };
 
 fn plugin(index: usize) -> Option<PluginInfo> {
    settings().plugins.get(index).cloned()
+}
+
+fn toast(message: &str) {
+   if let Err(err) = crate::picker::toast(message) {
+      log::warn!("toast {message:?}: {err}");
+   }
 }
 
 /// Makes the runtime calls `job` asks for. They take the engine lock, so they
@@ -30,7 +37,9 @@ pub fn act(job: &Job) {
    match *job {
       Job::Log => LOG_QUEUED.store(false, Ordering::Relaxed),
       // The editor is multiline: Enter is a newline there, and Save saves.
-      Job::Submit(Field::Code(_))
+      // The search bars filter as they change, so their search key does
+      // nothing more.
+      Job::Submit(Field::Code(_) | Field::SearchPlugins | Field::SearchBrowse)
       | Job::NavigateTo(_)
       | Job::Draft(..)
       | Job::Refresh
@@ -44,10 +53,7 @@ pub fn act(job: &Job) {
             Ok(None) => {},
             Err(err) => {
                log::error!("file picker: {err}");
-               settings().install_status = Some((
-                  format!("The file picker failed: {err}"),
-                  Color::Error.argb(),
-               ));
+               toast(&format!("The file picker failed: {err}"));
             },
          }
       },
@@ -66,15 +72,14 @@ fn submit(field: Field) {
          installed(phoenix_runtime::install(input), input);
       },
       Field::AddRepo if !input.is_empty() => {
-         settings().install_status = Some(match phoenix_runtime::repos::add(input) {
-            Ok(url) => {
-               (
-                  format!("Added {}.", phoenix_runtime::repos::label(&url)),
-                  Color::String.argb(),
-               )
+         match repos::add(input) {
+            Ok(url) => toast(&format!("Added {}", repos::label(&url))),
+            Err(err) => {
+               toast(&format!("Couldn't add the repository: {err}"));
+               // Keep what was typed, to fix it.
+               settings().drafts.insert(field, draft);
             },
-            Err(err) => (format!("Couldn't add the repository: {err}"), Color::Error.argb()),
-         });
+         }
       },
       Field::Setting(index, at) => {
          let Some(plugin) = plugin(index) else {
@@ -104,7 +109,12 @@ fn submit(field: Field) {
          };
          phoenix_runtime::set_setting(&plugin.name, &setting.key, value);
       },
-      Field::Eval | Field::Install | Field::AddRepo | Field::Code(_) => {},
+      Field::Eval
+      | Field::Install
+      | Field::AddRepo
+      | Field::SearchPlugins
+      | Field::SearchBrowse
+      | Field::Code(_) => {},
    }
 }
 
@@ -126,7 +136,7 @@ fn press(pressed: Press) {
                Ok(()) => log::info!("saved {} and restarted it", plugin.name),
                Err(err) => {
                   log::error!("saving {} failed: {err}", plugin.name);
-                  let _ = crate::picker::toast(&err.to_string());
+                  toast(&err.to_string());
                },
             }
          }
@@ -141,13 +151,9 @@ fn press(pressed: Press) {
             phoenix_runtime::reload(&plugin.name);
          }
       },
-      Press::Uninstall(index) => {
-         if let Some(plugin) = plugin(index) {
-            match phoenix_runtime::uninstall(&plugin.name) {
-               Ok(outcome) => log::info!("{}", uninstalled(&plugin.name, outcome)),
-               Err(err) => log::error!("uninstall failed: {err}"),
-            }
-         }
+      Press::ReloadAll => {
+         phoenix_runtime::reload_all();
+         toast("Reloaded every plugin");
       },
       Press::Setting(index, at) => {
          let Some(plugin) = plugin(index) else {
@@ -173,13 +179,54 @@ fn press(pressed: Press) {
             phoenix_runtime::set_setting(&plugin.name, &setting.key, value);
          }
       },
-      Press::Listed(index) => listed(index),
-      Press::RepoListed(repo, item) => repo_listed(repo, item),
-      Press::RemoveRepo(index) => remove_repo(index),
-      Press::RefreshRepos => phoenix_runtime::repos::fetch_all(true),
+      Press::Confirm(overlay) => confirm(overlay),
       Press::AddRepo => submit(Field::AddRepo),
       Press::RestoreRepo => restore_repo(),
-      Press::OpenAdvanced => phoenix_runtime::repos::fetch_all(false),
+      Press::RefreshRepos => {
+         repos::fetch_all(true);
+         toast("Refreshing repositories");
+      },
+      Press::ToggleRepo(index) => {
+         if let Some(repo) = repos::list().into_iter().nth(index)
+            && let Err(err) = repos::set_enabled(&repo.url, !repos::enabled(&repo.url))
+         {
+            toast(&format!("Couldn't change {}: {err}", repo.label()));
+         }
+      },
+      Press::ToggleHeld(index) => {
+         if let Some(plugin) = plugin(index)
+            && let Err(err) = repos::set_held(&plugin.name, !repos::held(&plugin.name))
+         {
+            toast(&format!("Couldn't change updates of {}: {err}", plugin.name));
+         }
+      },
+      Press::ToggleAutoUpdate => {
+         if let Err(err) =
+            phoenix_runtime::update::set_auto_update(!phoenix_runtime::update::auto_update())
+         {
+            toast(&format!("Couldn't change automatic updates: {err}"));
+         }
+      },
+      Press::CopyId(index) => {
+         if let Some(plugin) = plugin(index) {
+            let text = plugin
+               .state
+               .error()
+               .map_or_else(|| plugin.name.clone(), str::to_owned);
+            match crate::picker::copy(&text) {
+               Ok(()) => toast("Copied to clipboard"),
+               Err(err) => toast(&format!("Couldn't copy: {err}")),
+            }
+         }
+      },
+      Press::EnterRecovery => {
+         match phoenix_runtime::request_recovery() {
+            Ok(()) => {
+               toast("Recovery Mode starts the next time Discord opens. Close and reopen it.");
+            },
+            Err(err) => toast(&format!("Couldn't enter Recovery Mode: {err}")),
+         }
+      },
       Press::CheckUpdates => check_updates(),
       Press::ApplyUpdate => {
          phoenix_runtime::update::apply();
@@ -198,20 +245,73 @@ fn press(pressed: Press) {
       Press::ToggleChannel => toggle_channel(),
       Press::OpenInstall => {
          phoenix_runtime::update::fetch_catalog();
-         phoenix_runtime::repos::fetch_all(false);
+         repos::fetch_all(false);
       },
+      Press::OpenAdvanced => repos::fetch_all(false),
       Press::StartDiscordUpdate => {
          #[cfg(target_os = "android")]
          crate::discord_update::start();
       },
       Press::OpenMain
-      | Press::OpenAbout
       | Press::OpenPlugins
       | Press::OpenConsole
       | Press::OpenPlugin(_)
       | Press::OpenDiscordUpdate
+      | Press::Show(_)
+      | Press::CloseOverlay
+      | Press::ToggleFilter(_)
+      | Press::ToggleMatchAll
+      | Press::Sort(_)
+      | Press::ToggleReverse(_)
+      | Press::ToggleRepoFilter(_)
       | Press::Measure
       | Press::Back => {},
+   }
+}
+
+/// What the open dialog's confirm button does.
+fn confirm(overlay: Overlay) {
+   match overlay {
+      Overlay::ConfirmInstall(listing) => {
+         let Some((item, _)) = layout::listing(listing) else {
+            toast("That plugin is no longer listed");
+            return;
+         };
+         installed(
+            phoenix_runtime::update::install_item(&item),
+            &layout::display_name(&item.name),
+         );
+      },
+      Overlay::ConfirmUninstall(index) => {
+         if let Some(plugin) = plugin(index) {
+            let name = layout::display_name(&plugin.name);
+            match phoenix_runtime::uninstall(&plugin.name) {
+               Ok(phoenix_runtime::Uninstalled::Removed) => toast(&format!("Uninstalled {name}")),
+               Ok(phoenix_runtime::Uninstalled::RestoredBundled) => {
+                  toast(&format!("Restored the built-in {name}"));
+               },
+               Err(err) => toast(&format!("Couldn't uninstall {name}: {err}")),
+            }
+         }
+      },
+      Overlay::ConfirmClearData(index) => {
+         if let Some(plugin) = plugin(index) {
+            let name = layout::display_name(&plugin.name);
+            match phoenix_runtime::clear_data(&plugin.name) {
+               Ok(()) => toast(&format!("Cleared the data of {name}")),
+               Err(err) => toast(&format!("Couldn't clear the data of {name}: {err}")),
+            }
+         }
+      },
+      Overlay::ConfirmRemoveRepo(index) => {
+         if let Some(repo) = repos::list().into_iter().nth(index) {
+            match repos::remove(&repo.url) {
+               Ok(()) => toast(&format!("Removed {}", repo.label())),
+               Err(err) => toast(&format!("Couldn't remove {}: {err}", repo.label())),
+            }
+         }
+      },
+      Overlay::PluginOptions(_) | Overlay::Filters(_) => {},
    }
 }
 
@@ -230,121 +330,41 @@ fn toggle_channel() {
       Ok(()) => update::check_now(),
       Err(err) => {
          log::error!("switching to {}: {err}", next.name());
-         let _ = crate::picker::toast(&format!("Couldn't switch channels: {err}"));
+         toast(&format!("Couldn't switch channels: {err}"));
       },
    }
 }
 
-/// Sunbird's and its plugins' updates, and on Android Discord's.
+/// Rusty's and its plugins' updates, and on Android Discord's.
 fn check_updates() {
    phoenix_runtime::update::check_now();
    #[cfg(target_os = "android")]
    std::thread::spawn(crate::discord_update::check);
 }
 
-/// Flips a listed plugin's switch. An absent plugin installs, an installed one
-/// uninstalls, and one bundled in the APK, which cannot go, turns on or off.
-fn listed(index: usize) {
-   let Catalog::Loaded(listed) = phoenix_runtime::update::catalog() else {
-      return;
-   };
-   let Some(plugin) = listed.get(index) else {
-      return;
-   };
-   flip(plugin);
-}
-
-/// Flips a switch on a repository's plugin, like [`listed`].
-fn repo_listed(repo: usize, item: usize) {
-   let repos = phoenix_runtime::repos::list();
-   let Some(phoenix_runtime::repos::Fetch::Loaded(listed)) = repos.get(repo).map(|repo| &repo.state)
-   else {
-      return;
-   };
-   if let Some(plugin) = listed.get(item) {
-      flip(plugin);
-   }
-}
-
 /// Adds Sunbird Plugins back, which every install starts with.
 fn restore_repo() {
-   let sunbird = phoenix_runtime::repos::SUNBIRD_PLUGINS;
-   if phoenix_runtime::repos::list().iter().any(|repo| repo.url == sunbird) {
-      settings().install_status = Some((
-         "Sunbird Plugins is already added.".to_owned(),
-         Color::String.argb(),
-      ));
+   let sunbird = repos::SUNBIRD_PLUGINS;
+   if repos::list().iter().any(|repo| repo.url == sunbird) {
+      toast("Sunbird Plugins is already added");
       return;
    }
-   settings().install_status = Some(match phoenix_runtime::repos::add(sunbird) {
-      Ok(_) => ("Added Sunbird Plugins back.".to_owned(), Color::String.argb()),
-      Err(err) => (format!("Couldn't add Sunbird Plugins: {err}"), Color::Error.argb()),
-   });
-}
-
-fn remove_repo(index: usize) {
-   let Some(repo) = phoenix_runtime::repos::list().into_iter().nth(index) else {
-      return;
-   };
-   settings().install_status = Some(match phoenix_runtime::repos::remove(&repo.url) {
-      Ok(()) => (format!("Removed {}.", repo.label()), Color::String.argb()),
-      Err(err) => (format!("Couldn't remove {}: {err}", repo.label()), Color::Error.argb()),
-   });
-}
-
-/// Installs an absent plugin from the catalog that lists it, uninstalls an
-/// installed one, and turns one bundled in the app, which cannot go, on or off.
-fn flip(plugin: &phoenix_runtime::update::Listed) {
-   let present = settings()
-      .plugins
-      .iter()
-      .find(|other| other.name == plugin.name)
-      .cloned();
-   match present {
-      None => {
-         installed(
-            phoenix_runtime::update::install_item(plugin),
-            &plugin.name,
-         );
-      },
-      Some(info) if !info.installed => {
-         phoenix_runtime::set_enabled(&info.name, !info.state.is_on());
-      },
-      Some(info) => {
-         settings().install_status = Some(match phoenix_runtime::uninstall(&info.name) {
-            Ok(outcome) => {
-               (
-                  format!("{}.", uninstalled(&info.name, outcome)),
-                  Color::String.argb(),
-               )
-            },
-            Err(err) => (format!("Uninstall failed: {err}"), Color::Error.argb()),
-         });
-      },
+   match repos::add(sunbird) {
+      Ok(_) => toast("Added Sunbird Plugins back"),
+      Err(err) => toast(&format!("Couldn't add Sunbird Plugins: {err}")),
    }
 }
 
-fn uninstalled(name: &str, outcome: phoenix_runtime::Uninstalled) -> String {
-   match outcome {
-      phoenix_runtime::Uninstalled::Removed => format!("Uninstalled {name}"),
-      phoenix_runtime::Uninstalled::RestoredBundled => format!("Restored the bundled {name}"),
-   }
-}
-
-/// Logs an install's outcome and keeps it for the install page.
+/// Toasts an install's outcome.
 fn installed(result: Result<Installed, phoenix_runtime::Error>, from: &str) {
-   let status = match result {
+   match result {
       Ok(installed) => {
          log::info!("{installed} from {from}");
-         (
-            format!("{installed}. It is on the {TITLE} page now."),
-            Color::String.argb(),
-         )
+         toast(&format!("{installed}"));
       },
       Err(err) => {
          log::error!("install failed: {err}");
-         (format!("Install failed: {err}"), Color::Error.argb())
+         toast(&format!("Couldn't install {from}: {err}"));
       },
-   };
-   settings().install_status = Some(status);
+   }
 }

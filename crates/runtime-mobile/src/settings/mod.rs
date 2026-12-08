@@ -75,17 +75,65 @@ const FIRST_ID: i32 = 0x5000_0000;
 const SLOT_END: i32 = 1 << 16;
 /// The Settings row and the page it opens.
 const TITLE: &str = "Rusty";
-const ICON_PLUGIN: &str = "res://ic_mana_puzzle_piece_plus";
+// Icons Phoenix draws on both platforms: iOS resolves `res://` names through
+// PhoenixFatClient's `rn_shared_images.txt`, which lacks most `ic_mana_*`
+// variants Android ships.
+const ICON_PLUGIN: &str = "res://ic_mana_puzzle_piece";
 const ICON_CHECK: &str = "res://ic_mana_checkmark_large";
-const ICON_RELOAD: &str = "res://ic_mana_puzzle_piece_retry";
-const ICON_CONSOLE: &str = "res://ic_mana_angle_brackets";
-const ICON_FILE: &str = "res://ic_mana_image_file_up";
+const ICON_RELOAD: &str = "res://ic_mana_refresh";
+const ICON_CONSOLE: &str = "res://ic_mana_slash_box";
+const ICON_FILE: &str = "res://ic_mana_file_up";
+
+/// A plugin listing on Browse: Rusty's catalog by index, or a repository's
+/// plugin by the repository's and its own index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Listing {
+   Catalog(usize),
+   Repo(usize, usize),
+}
+
+/// The Plugins page's filters, like Valenced's Filter & Sort sheet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PluginFilter {
+   Enabled,
+   Disabled,
+   Errors,
+   PendingUpdate,
+   Configurable,
+   Internal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PluginSort {
+   Name,
+   EnabledFirst,
+}
+
+/// Which page a Filter & Sort sheet belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FilterPage {
+   Plugins,
+   Browse,
+}
+
+/// A sheet or dialog over the top page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Overlay {
+   /// Valenced's plugin options sheet, by plugin index.
+   PluginOptions(usize),
+   Filters(FilterPage),
+   ConfirmInstall(Listing),
+   ConfirmUninstall(usize),
+   ConfirmClearData(usize),
+   ConfirmRemoveRepo(usize),
+}
+
 /// Plugins are named by their index in [`phoenix_runtime::plugins`] as of the
 /// last render, which every install follows with a fresh one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Press {
+   /// The Rusty page, Valenced's main page.
    OpenMain,
-   OpenAbout,
    OpenPlugins,
    /// Repositories and updates.
    OpenAdvanced,
@@ -94,30 +142,44 @@ enum Press {
    /// Adds Sunbird Plugins back after the user removed it.
    RestoreRepo,
    OpenConsole,
+   /// Browse Plugins.
    OpenInstall,
+   /// A plugin's settings page.
    OpenPlugin(usize),
    /// A plugin's code page, and saving what it holds.
    EditCode(usize),
    SaveCode(usize),
    PickFile,
-   /// Installs or uninstalls a plugin the site lists, by its index in
-   /// [`phoenix_runtime::update::catalog`].
-   Listed(usize),
-   /// Installs or uninstalls plugin `item` of repository `repo`, by their
-   /// indexes in [`phoenix_runtime::repos::list`].
-   RepoListed(usize, usize),
-   /// Removes a repository, by its index in [`phoenix_runtime::repos::list`].
-   RemoveRepo(usize),
+   /// Opens a sheet or dialog, and closes the open one.
+   Show(Overlay),
+   CloseOverlay,
+   /// The confirmed action of the open dialog.
+   Confirm(Overlay),
    /// Fetches every repository's index again.
    RefreshRepos,
+   /// Turns a repository on or off, by its index in
+   /// [`phoenix_runtime::repos::list`].
+   ToggleRepo(usize),
+   /// Lets a plugin update, or keeps it at its version.
+   ToggleHeld(usize),
+   ToggleAutoUpdate,
+   ToggleFilter(PluginFilter),
+   ToggleMatchAll,
+   Sort(PluginSort),
+   ToggleReverse(FilterPage),
+   /// Shows or hides a repository's plugins on Browse.
+   ToggleRepoFilter(usize),
+   /// Copies a plugin's ID.
+   CopyId(usize),
+   EnterRecovery,
+   ReloadAll,
    Toggle(usize),
    Reload(usize),
-   Uninstall(usize),
    /// A plugin's switch or button, by its index in [`PluginInfo::settings`].
    Setting(usize, usize),
    /// Option `option` of a plugin's select setting.
    Choose(usize, usize, usize),
-   /// Asks the site for Sunbird and plugin updates, and on Android for a
+   /// Asks the site for Rusty and plugin updates, and on Android for a
    /// newer Discord.
    CheckUpdates,
    /// Apply the pending update in-app (OTA plugins / APK self-updater).
@@ -139,7 +201,6 @@ enum Press {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PageKind {
    Main,
-   About,
    Plugins,
    Advanced,
    Console,
@@ -169,13 +230,28 @@ enum Job {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Field {
    Eval,
+   /// A plugin's link, installed on submit.
    Install,
    /// A plugin repository's address, added on submit.
    AddRepo,
+   /// The Plugins and Browse pages' search bars, filtering as they change.
+   SearchPlugins,
+   SearchBrowse,
    /// A text or number setting, indexed like [`Press::Setting`].
    Setting(usize, usize),
    /// A plugin's code, by its index in [`phoenix_runtime::plugins`].
    Code(usize),
+}
+
+/// The Plugins and Browse pages' Filter & Sort choices.
+struct Filters {
+   plugins:      Vec<PluginFilter>,
+   match_all:    bool,
+   sort:         PluginSort,
+   reverse:      bool,
+   /// Repositories whose plugins Browse hides, by index URL.
+   hidden_repos: Vec<String>,
+   browse_reverse: bool,
 }
 
 /// Nodes updated in place, so typing is not interrupted.
@@ -185,10 +261,12 @@ enum Slot {
    Log,
 }
 
-/// The "Rusty" row in the Settings list.
+/// The "Rusty" section in the Settings list.
 struct Entry {
    root: i32,
    ids:  Vec<i32>,
+   /// The built section, patched in place when its values change.
+   tree: Option<tree::Tree>,
 }
 
 struct Page {
@@ -251,6 +329,9 @@ struct Settings {
    force_seq:      i64,
    /// What the last install did, shown on the install page.
    install_status: Option<(String, i64)>,
+   /// The sheet or dialog over the top page.
+   overlay:        Option<Overlay>,
+   filters:        Filters,
 }
 
 static SETTINGS: LazyLock<Mutex<Settings>> = LazyLock::new(|| {
@@ -270,6 +351,15 @@ static SETTINGS: LazyLock<Mutex<Settings>> = LazyLock::new(|| {
       log_rows:       HashMap::new(),
       force_seq:      1 << 40,
       install_status: None,
+      overlay:        None,
+      filters:        Filters {
+         plugins:        vec![PluginFilter::Configurable],
+         match_all:      true,
+         sort:           PluginSort::Name,
+         reverse:        false,
+         hidden_repos:   Vec::new(),
+         browse_reverse: false,
+      },
    })
 });
 
@@ -325,7 +415,11 @@ pub fn start() {
                   .collect::<Vec<_>>();
                state.drafts.retain(|field, _| {
                   match *field {
-                     Field::Eval | Field::Install | Field::AddRepo => true,
+                     Field::Eval
+                     | Field::Install
+                     | Field::AddRepo
+                     | Field::SearchPlugins
+                     | Field::SearchBrowse => true,
                      Field::Setting(index, _) | Field::Code(index) => {
                         old.get(index)
                            .is_some_and(|name| names.get(index).is_some_and(|new| new == name))

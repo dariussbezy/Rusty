@@ -29,11 +29,15 @@ use crate::settings::{
       console_sections,
       log_lines,
    },
+   FilterPage,
    layout::{
-      about_sections,
+      self,
+      add_button,
       advanced_sections,
       browse_sections,
-      hub_sections,
+      entry_section,
+      header_gear,
+      main_sections,
       plugins_sections,
    },
    plugin::plugin_sections,
@@ -218,7 +222,7 @@ impl Settings {
    pub fn run(&mut self, job: Job) -> Vec<Op> {
       match job {
          Job::Draft(field, draft) => {
-            let ops = match field {
+            let mut ops = match field {
                Field::Code(_) => {
                   self
                      .slots()
@@ -234,6 +238,14 @@ impl Settings {
                _ => Vec::new(),
             };
             self.drafts.insert(field, draft);
+            // The search bars filter as they change, and the Add repository
+            // button dims while its field is empty.
+            if matches!(
+               field,
+               Field::SearchPlugins | Field::SearchBrowse | Field::AddRepo
+            ) {
+               ops.extend(self.rerender_all(None));
+            }
             ops
          },
          Job::Log => self.log_ops(),
@@ -243,18 +255,21 @@ impl Settings {
             ops.extend(self.clear_ops(Field::Eval));
             ops
          },
-         Job::Submit(Field::Code(_))
+         Job::Submit(Field::Code(_) | Field::SearchPlugins | Field::SearchBrowse)
          | Job::Press(
-            Press::PickFile | Press::OpenSite | Press::Measure | Press::CheckUpdates,
+            Press::PickFile
+            | Press::OpenSite
+            | Press::Measure
+            | Press::CheckUpdates
+            | Press::CopyId(_)
+            | Press::EnterRecovery,
          ) => Vec::new(),
          Job::Refresh
          | Job::Press(
             Press::SaveCode(_)
             | Press::Reload(_)
+            | Press::ReloadAll
             | Press::ApplyUpdate
-            | Press::Listed(_)
-            | Press::RepoListed(..)
-            | Press::RemoveRepo(_)
             | Press::RefreshRepos
             | Press::AddRepo
             | Press::RestoreRepo
@@ -262,40 +277,84 @@ impl Settings {
          )
          | Job::Picked(_)
          | Job::Submit(Field::Install | Field::AddRepo | Field::Setting(..)) => self.rerender_all(None),
-         Job::Press(Press::OpenMain) => self.open_page(PageKind::Main),
-         Job::Press(Press::OpenAbout) => self.open_page(PageKind::About),
-         Job::Press(Press::OpenPlugins) => self.open_page(PageKind::Plugins),
+         Job::Press(Press::Show(overlay)) => {
+            self.overlay = Some(overlay);
+            self.rerender_all(None)
+         },
+         Job::Press(Press::CloseOverlay | Press::Confirm(_)) => {
+            self.overlay = None;
+            self.rerender_all(None)
+         },
+         Job::Press(Press::ToggleFilter(filter)) => {
+            let picked = &mut self.filters.plugins;
+            if let Some(at) = picked.iter().position(|other| *other == filter) {
+               picked.remove(at);
+            } else {
+               picked.push(filter);
+            }
+            self.rerender_all(None)
+         },
+         Job::Press(Press::Sort(sort)) => {
+            self.filters.sort = sort;
+            self.rerender_all(None)
+         },
+         Job::Press(Press::ToggleRepoFilter(index)) => {
+            if let Some(repo) = phoenix_runtime::repos::list().into_iter().nth(index) {
+               let hidden = &mut self.filters.hidden_repos;
+               if let Some(at) = hidden.iter().position(|url| *url == repo.url) {
+                  hidden.remove(at);
+               } else {
+                  hidden.push(repo.url);
+               }
+            }
+            self.rerender_all(None)
+         },
+         Job::Press(press @ Press::ToggleMatchAll) => {
+            self.filters.match_all = !self.filters.match_all;
+            self.rerender_all(Some(press))
+         },
+         Job::Press(press @ Press::ToggleReverse(page)) => {
+            match page {
+               FilterPage::Plugins => self.filters.reverse = !self.filters.reverse,
+               FilterPage::Browse => self.filters.browse_reverse = !self.filters.browse_reverse,
+            }
+            self.rerender_all(Some(press))
+         },
+         Job::Press(Press::OpenMain) => self.open_fresh(PageKind::Main),
+         Job::Press(Press::OpenPlugins) => self.open_fresh(PageKind::Plugins),
          Job::Press(Press::OpenAdvanced) => {
             self.install_status = None;
-            self.open_page(PageKind::Advanced)
+            self.open_fresh(PageKind::Advanced)
          },
          Job::Press(Press::OpenConsole) => {
-            let mut ops = self.open_page(PageKind::Console);
+            let mut ops = self.open_fresh(PageKind::Console);
             ops.extend(self.log_ops());
             ops
          },
-         Job::Press(Press::OpenPlugin(index)) => self.open_page(PageKind::Plugin(index)),
+         Job::Press(Press::OpenPlugin(index)) => self.open_fresh(PageKind::Plugin(index)),
          Job::Press(Press::OpenInstall) => {
             self.install_status = None;
-            self.open_page(PageKind::Install)
+            self.open_fresh(PageKind::Install)
          },
-         Job::Press(Press::EditCode(index)) => self.open_page(PageKind::Code(index)),
-         Job::Press(Press::OpenDiscordUpdate) => self.open_page(PageKind::DiscordUpdate),
+         Job::Press(Press::EditCode(index)) => self.open_fresh(PageKind::Code(index)),
+         Job::Press(Press::OpenDiscordUpdate) => self.open_fresh(PageKind::DiscordUpdate),
          Job::Press(
             press @ (Press::Toggle(_)
             | Press::Setting(..)
             | Press::Choose(..)
             | Press::ToggleStaff
             | Press::ToggleRemoteShell
-            | Press::ToggleChannel),
+            | Press::ToggleChannel
+            | Press::ToggleRepo(_)
+            | Press::ToggleHeld(_)
+            | Press::ToggleAutoUpdate),
          ) => self.rerender_all(Some(press)),
-         Job::Press(Press::Back) => self.close_top(),
-         Job::Press(Press::Uninstall(_)) => {
-            let mut ops = self.close_top();
-            ops.extend(self.rerender_all(None));
-            ops
+         Job::Press(Press::Back) => {
+            self.overlay = None;
+            self.close_top()
          },
          Job::NavigateTo(index) => {
+            self.overlay = None;
             let mut ops = Vec::new();
             while self
                .screen
@@ -310,24 +369,58 @@ impl Settings {
       }
    }
 
+   /// Closes the open sheet or dialog, then opens `kind` over the top page.
+   fn open_fresh(&mut self, kind: PageKind) -> Vec<Op> {
+      let mut ops = Vec::new();
+      if self.overlay.take().is_some() {
+         ops.extend(self.rerender_all(None));
+      }
+      ops.extend(self.open_page(kind));
+      ops
+   }
+
+   /// A page's sections, with the open sheet or dialog after them when the
+   /// page is on top.
    fn render(&self, kind: PageKind) -> (String, Vec<Tree>) {
+      let (title, mut sections) = self.render_page(kind);
+      let top = self
+         .screen
+         .as_ref()
+         .and_then(|screen| screen.stack.last())
+         .map(|page| page.kind);
+      if top == Some(kind)
+         && let Some(overlay) = self.overlay
+         && let Some(tree) = layout::overlay(overlay, &self.plugins, &self.filters)
+      {
+         sections.push(tree);
+      }
+      (title, sections)
+   }
+
+   fn draft(&self, field: Field) -> &str {
+      self.drafts.get(&field).map_or("", String::as_str)
+   }
+
+   fn render_page(&self, kind: PageKind) -> (String, Vec<Tree>) {
       match kind {
-         PageKind::Main => (TITLE.to_owned(), hub_sections(&self.plugins)),
-         PageKind::About => (TITLE.to_owned(), about_sections()),
-         PageKind::Plugins => ("Plugins".to_owned(), plugins_sections(&self.plugins)),
+         PageKind::Main => (TITLE.to_owned(), main_sections()),
+         PageKind::Plugins => {
+            (
+               "Plugins".to_owned(),
+               plugins_sections(&self.plugins, &self.filters, self.draft(Field::SearchPlugins)),
+            )
+         },
          PageKind::Advanced => {
-            let draft = self.drafts.get(&Field::AddRepo).map_or("", String::as_str);
             (
                "Advanced".to_owned(),
-               advanced_sections(self.install_status.as_ref(), draft),
+               advanced_sections(self.draft(Field::AddRepo), self.draft(Field::Install)),
             )
          },
          PageKind::Console => ("Console".to_owned(), console_sections()),
          PageKind::Install => {
-            let draft = self.drafts.get(&Field::Install).map_or("", String::as_str);
             (
                "Browse Plugins".to_owned(),
-               browse_sections(self.install_status.as_ref(), &self.plugins, draft),
+               browse_sections(&self.plugins, &self.filters, self.draft(Field::SearchBrowse)),
             )
          },
          PageKind::Code(index) => {
@@ -341,7 +434,12 @@ impl Settings {
          PageKind::Plugin(index) => {
             self.plugins.get(index).map_or_else(
                || ("Plugin".to_owned(), Vec::new()),
-               |plugin| (plugin.name.clone(), plugin_sections(index, plugin)),
+               |plugin| {
+                  (
+                     layout::display_name(&plugin.name),
+                     plugin_sections(index, plugin),
+                  )
+               },
             )
          },
          PageKind::DiscordUpdate => {
@@ -381,33 +479,40 @@ impl Settings {
          }
          let (_, mut sections) = self.render(kind);
          self.apply_drafts(&mut sections);
-         // Same layout: update the changed nodes and spring the flipped switch,
-         // so the other rows are not rebuilt (and do not flicker).
+         // Sections that keep their layout update in place and spring the
+         // flipped switch, so they do not flicker and a search bar keeps its
+         // keyboard. Only the others are rebuilt.
          let old = self
             .screen
             .as_mut()
             .and_then(|screen| screen.stack.get_mut(position))
             .map_or_default(|page| std::mem::take(&mut page.trees));
-         if old.len() == sections.len() && old.iter().zip(&sections).all(|(a, b)| same_shape(a, b))
-         {
-            for (old, new) in old.iter().zip(&mut sections) {
-               self.patch(old, new, &mut ops);
+         let mut kept = vec![false; old.len()];
+         let mut rebuilt = old.len() != sections.len();
+         let mut roots = Vec::with_capacity(sections.len());
+         for (at, section) in sections.iter_mut().enumerate() {
+            match old.get(at) {
+               Some(previous) if same_shape(previous, section) => {
+                  self.patch(previous, section, &mut ops);
+                  kept[at] = true;
+               },
+               _ => {
+                  if let Some(press) = flipped {
+                     section.flip(press, false);
+                  }
+                  self.build(section, None, &mut ops);
+                  rebuilt = true;
+               },
             }
-            if let Some(page) = self
-               .screen
-               .as_mut()
-               .and_then(|screen| screen.stack.get_mut(position))
-            {
-               page.trees = sections;
-            }
-            continue;
+            roots.push(section.id);
          }
-         if let Some(press) = flipped {
-            for section in &mut sections {
-               section.flip(press, false);
-            }
-         }
-         let (roots, ids) = self.build_sections(&mut sections, &mut ops);
+         let stale = old
+            .iter()
+            .zip(&kept)
+            .filter(|(_, kept)| !**kept)
+            .flat_map(|(tree, _)| tree.ids())
+            .collect::<Vec<i32>>();
+         let ids = sections.iter().flat_map(Tree::ids).collect::<Vec<i32>>();
          let Some(page) = self
             .screen
             .as_mut()
@@ -417,15 +522,44 @@ impl Settings {
          };
          page.slots = sections.iter().flat_map(Tree::slots).collect();
          page.trees = sections;
-         let old = std::mem::replace(&mut page.sections, ids.clone());
-         page.ids.retain(|id| !old.contains(id));
+         let previous = std::mem::replace(&mut page.sections, ids.clone());
+         page.ids.retain(|id| !previous.contains(id));
          page.ids.extend(ids);
-         ops.push(Op::Children {
-            id:  page.content,
-            ids: roots,
-         });
-         ops.push(Op::Delete { ids: old.clone() });
-         self.forget(&old);
+         if rebuilt {
+            ops.push(Op::Children {
+               id:  page.content,
+               ids: roots,
+            });
+         }
+         if !stale.is_empty() {
+            self.forget(&stale);
+            ops.push(Op::Delete { ids: stale });
+         }
+      }
+      ops.extend(self.patch_entry());
+      ops
+   }
+
+   /// Updates the Rusty section in Settings, like its enabled count.
+   fn patch_entry(&mut self) -> Vec<Op> {
+      let mut new = entry_section(&self.plugins);
+      let Some(old) = self
+         .screen
+         .as_mut()
+         .and_then(|screen| screen.rows.as_mut())
+         .and_then(|rows| rows.entry.tree.take())
+      else {
+         return Vec::new();
+      };
+      let mut ops = Vec::new();
+      let kept = if same_shape(&old, &new) {
+         self.patch(&old, &mut new, &mut ops);
+         new
+      } else {
+         old
+      };
+      if let Some(rows) = self.screen.as_mut().and_then(|screen| screen.rows.as_mut()) {
+         rows.entry.tree = Some(kept);
       }
       ops
    }
@@ -527,6 +661,20 @@ impl Settings {
       }
       if let Some(content) = page.find(PAGE_CONTENT) {
          content.kids = sections;
+      }
+      if kind == PageKind::Plugins {
+         if let Some(header) = page.find(PAGE_HEADER) {
+            header.kids.push(header_gear());
+         }
+         // `page > frame > [header, divider, scroll, bar]`: the button floats
+         // over the scroll at the frame's bottom end.
+         if let Some(frame) = page
+            .kids
+            .first_mut()
+            .and_then(|outer| outer.kids.first_mut())
+         {
+            frame.kids.push(add_button());
+         }
       }
 
       let mut ops = Vec::new();

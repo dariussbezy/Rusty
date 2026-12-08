@@ -667,6 +667,9 @@ fn query() -> Result<Option<Update>, String> {
    let sources = crate::repos::sources();
    let mut from_repos = Vec::new();
    for plugin in running {
+      if crate::repos::held(&plugin.name) {
+         continue;
+      }
       if let Some(repo) = sources.get(&plugin.name) {
          from_repos.push((plugin.name, repo.clone()));
          continue;
@@ -832,9 +835,49 @@ pub fn check() {
    thread::spawn(check_and_notify);
 }
 
+/// When the last update check answered, as seconds since the Unix epoch.
+static LAST_CHECKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const AUTO_OFF_FILE: &str = "auto-update-off";
+
+/// Seconds since the Unix epoch of the last update check this start, if any.
+#[must_use]
+pub fn last_checked() -> Option<u64> {
+   match LAST_CHECKED.load(std::sync::atomic::Ordering::Relaxed) {
+      0 => None,
+      at => Some(at),
+   }
+}
+
+/// Whether plugin updates found at startup apply on their own (the default).
+#[must_use]
+pub fn auto_update() -> bool {
+   crate::state().is_none_or(|state| !state.home.join(AUTO_OFF_FILE).exists())
+}
+
+pub fn set_auto_update(on: bool) -> Result<(), crate::Error> {
+   let state = crate::state().ok_or(crate::Error::NotStarted)?;
+   let path = state.home.join(AUTO_OFF_FILE);
+   let result = if on {
+      match std::fs::remove_file(&path) {
+         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+         other => other,
+      }
+   } else {
+      std::fs::write(&path, b"")
+   };
+   result.map_err(|source| crate::Error::Io { path, source })?;
+   crate::refresh_settings();
+   Ok(())
+}
+
 /// [`query`], logging when it finds nothing.
 fn query_logged() -> Result<Option<Update>, String> {
    let answer = query();
+   if answer.is_ok()
+      && let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+   {
+      LAST_CHECKED.store(now.as_secs(), std::sync::atomic::Ordering::Relaxed);
+   }
    match &answer {
       Ok(Some(_)) => {},
       Ok(None) => log::info!("up to date ({VERSION})"),
@@ -868,7 +911,13 @@ pub fn check_and_notify() {
       }
    }
    if let Some(update) = found() {
-      announce(&update);
+      // Plugins update on their own unless the user turned that off. A newer
+      // loader still needs the user, since it comes as a new IPA or APK.
+      if auto_update() && update.loader.is_none() && !update.plugins.is_empty() {
+         apply();
+      } else {
+         announce(&update);
+      }
    }
 }
 

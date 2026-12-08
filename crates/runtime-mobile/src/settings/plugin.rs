@@ -9,12 +9,6 @@ use crate::settings::{
    Field,
    ICON_PLUGIN,
    Press,
-   cards::{
-      column,
-      pill,
-      row,
-   },
-   layout::danger_pill,
    rows::{
       InputKind,
       button_row,
@@ -28,71 +22,36 @@ use crate::settings::{
    tree::Tree,
 };
 
+/// A plugin's settings page, like Valenced's: its settings only. Everything
+/// else is on the options sheet the Plugins page opens.
 pub fn plugin_sections(index: usize, plugin: &PluginInfo) -> Vec<Tree> {
-   let (subtitle, status) = match &plugin.state {
-      PluginState::Unsupported { .. } => (None, "Unsupported"),
-      PluginState::Failed(error) => (Some(format!("Failed: {error}")), "failed"),
-      PluginState::On => (None, "running"),
-      PluginState::Off => (None, "off"),
-   };
    let (rows, fields) = setting_controls(index, plugin);
-   let switch = if plugin.state.supported() {
-      switch_row(
-         Some(ICON_PLUGIN),
-         "Enabled",
-         subtitle.as_deref(),
-         plugin.state.is_on(),
-         Press::Toggle(index),
-         Press::Toggle(index),
-      )
-   } else {
-      value_row("Enabled", "Unsupported")
-   };
-   let mut sections = vec![section("", vec![switch])];
+   let mut sections = Vec::new();
+   if let PluginState::Failed(error) = &plugin.state {
+      sections.push(notice_section("Failed", error, true));
+   }
    if !rows.is_empty() {
       sections.push(section("Settings", rows));
    }
    sections.extend(fields);
-   // Valenced's action buttons, side by side.
-   let mut actions = vec![pill("Edit code", Press::EditCode(index))];
+   if plugin.settings.is_empty() {
+      sections.push(notice_section("No settings", "This plugin has nothing to set.", false));
+   }
+   let mut developer = vec![button_row(
+      "Edit code",
+      ICON_PLUGIN,
+      Some(Press::EditCode(index)),
+      true,
+   )];
    if plugin.state.supported() {
-      actions.push(pill("Reload", Press::Reload(index)));
+      developer.push(button_row(
+         "Reload",
+         ICON_PLUGIN,
+         Some(Press::Reload(index)),
+         false,
+      ));
    }
-   if plugin.installed {
-      actions.push(danger_pill("Uninstall", Press::Uninstall(index)));
-   }
-   sections.push(column(0.0, vec![row(10.0, actions)]));
-   let repository = phoenix_runtime::repos::sources()
-      .get(&plugin.name)
-      .map(|url| phoenix_runtime::repos::label(url))
-      .unwrap_or_else(|| {
-         if plugin.installed {
-            "a file, a link or Rusty's catalog".to_owned()
-         } else {
-            "bundled with Rusty".to_owned()
-         }
-      });
-   let mut updates = vec![value_row("Repository", &repository)];
-   if let Some(version) = &plugin.header.version {
-      updates.push(value_row("Version", version));
-   }
-   sections.push(section("Updates", updates));
-   let mut info = vec![value_row("ID", &plugin.name)];
-   if let Some(author) = &plugin.header.author {
-      info.push(value_row("Author", author));
-   }
-   info.push(value_row("Status", status));
-   let permissions = if plugin.permissions.is_empty() {
-      vec![value_row("Reaches", "its own settings and storage only")]
-   } else {
-      plugin
-         .permissions
-         .iter()
-         .map(|permission| value_row(permission.label(), permission.summary()))
-         .collect()
-   };
-   sections.push(section("Advanced", info));
-   sections.push(section("Permissions", permissions));
+   sections.push(section("Developer", developer));
    sections
 }
 

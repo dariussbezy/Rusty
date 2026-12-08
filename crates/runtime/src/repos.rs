@@ -47,6 +47,11 @@ const LIST_FILE: &str = "repos.json";
 /// repository the user may remove.
 pub const SUNBIRD_PLUGINS: &str = "https://assets.sunbird.tools/plugins/index.json";
 const SOURCES_FILE: &str = "plugin-sources.json";
+/// Plugins the user keeps at their installed version.
+const HELD_FILE: &str = "held-plugins.json";
+/// Repositories the user turned off: their plugins are not listed and do not
+/// update until turned on again.
+const DISABLED_FILE: &str = "repos-disabled.json";
 
 #[derive(Debug, flub::Error)]
 pub enum RepoError {
@@ -307,6 +312,46 @@ fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<(), RepoErro
    atomic_file::write_if_changed(path, &bytes).map_err(io_error(path))
 }
 
+fn read_names(file: &str) -> Vec<String> {
+   home_file(file)
+      .map(|path| read_json::<Vec<String>>(&path))
+      .unwrap_or_default()
+}
+
+fn set_name(file: &str, name: &str, present: bool) -> Result<(), RepoError> {
+   let path = home_file(file).ok_or(RepoError::NotStarted)?;
+   let mut names = read_json::<Vec<String>>(&path);
+   names.retain(|other| other != name);
+   if present {
+      names.push(name.to_owned());
+   }
+   write_json(&path, &names)?;
+   crate::refresh_settings();
+   Ok(())
+}
+
+/// Whether plugin `name` is kept at its installed version.
+#[must_use]
+pub fn held(name: &str) -> bool {
+   read_names(HELD_FILE).iter().any(|other| other == name)
+}
+
+/// Keeps plugin `name` at its installed version, or lets it update again.
+pub fn set_held(name: &str, held: bool) -> Result<(), RepoError> {
+   set_name(HELD_FILE, name, held)
+}
+
+/// Whether repository `url` is on: listed, and updating its plugins.
+#[must_use]
+pub fn enabled(url: &str) -> bool {
+   !read_names(DISABLED_FILE).iter().any(|other| other == url)
+}
+
+/// Turns repository `url` on or off.
+pub fn set_enabled(url: &str, on: bool) -> Result<(), RepoError> {
+   set_name(DISABLED_FILE, url, !on)
+}
+
 /// The repositories `path` lists, without any that are not https. A list
 /// never saved starts with [`SUNBIRD_PLUGINS`].
 fn read_list(path: &Path) -> Vec<String> {
@@ -561,7 +606,7 @@ pub(crate) fn updates(installed: &[(String, String)]) -> Vec<Newer> {
    });
    let mut by_repo = BTreeMap::<&str, Vec<&str>>::new();
    for (name, repo) in installed {
-      if added.contains(repo) {
+      if added.contains(repo) && enabled(repo) && !held(name) {
          by_repo.entry(repo).or_default().push(name);
       }
    }

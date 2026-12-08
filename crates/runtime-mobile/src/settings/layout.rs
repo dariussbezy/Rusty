@@ -1,14 +1,17 @@
-//! Rusty's pages, laid out like Valenced's: a hub with navigation rows, an
-//! About page, plugin cards, a Browse page with Install buttons and an
-//! Advanced page for repositories and updates.
+//! Rusty's pages, sheets and dialogs, laid out like Valenced's
+//! (`bundle/src/plugins/start/settings*` in Valenced): the Rusty section in
+//! Settings, the Rusty page, plugin cards with search and Filter & Sort,
+//! Browse with install confirmations, the plugin options sheet and Advanced.
 
 use phoenix_runtime::{
    PluginInfo,
+   PluginState,
    repos::{
       self,
       Fetch,
    },
    update::{
+      self,
       Catalog,
       Listed,
    },
@@ -23,25 +26,31 @@ use phoenix_wire::Value;
 
 use crate::settings::{
    Field,
+   FilterPage,
+   Filters,
+   ICON_CHECK,
    ICON_CONSOLE,
    ICON_FILE,
    ICON_PLUGIN,
    ICON_RELOAD,
+   Listing,
+   Overlay,
+   PluginFilter,
+   PluginSort,
    Press,
    cards::{
-      card,
+      BLURPLE,
+      SURFACE,
+      TRACK,
+      WHITE,
       column,
       grow,
       label,
-      line,
       node,
-      pill,
       row,
    },
-   console::log_line,
    pages::{
       channel_section,
-      debug_section,
       updates_section,
    },
    rows::{
@@ -51,58 +60,315 @@ use crate::settings::{
       switch_row,
       text_field,
    },
-   theme::Color,
+   theme::{
+      Color,
+      template_color,
+   },
    tree::{
       Tree,
       text,
    },
 };
 
-const ICON_RUSTY: &str = "res://ic_mana_mana";
-const ICON_SOURCE: &str = "res://ic_mana_browser_link";
-const ICON_LICENSE: &str = "res://ic_mana_paper_lock";
-const ICON_BOOK: &str = "res://ic_mana_book";
-const ICON_SETTINGS: &str = "res://ic_mana_settings_circle";
-const ICON_REPO: &str = "res://ic_mana_cloud_upload";
-const ICON_LOCK: &str = "res://ic_mana_privacy_and_safety";
-const ICON_FILTER: &str = "res://ic_mana_filter";
+const ICON_RUSTY: &str = "res://ic_mana_settings_info";
+const ICON_SETTINGS: &str = "res://ic_mana_settings";
+const ICON_GLOBE: &str = "res://ic_mana_globe_earth";
+const ICON_LOCK: &str = "res://ic_mana_lock";
+const ICON_ID: &str = "res://ic_mana_id";
+const ICON_INFO: &str = "res://ic_mana_circle_information";
+const ICON_FLAG: &str = "res://ic_mana_flag";
+const ICON_TRASH: &str = "res://ic_mana_trash";
+const ICON_STOP: &str = "res://ic_mana_stop";
+const ICON_PLAY: &str = "res://ic_mana_play";
+const ICON_CLEAR: &str = "res://ic_mana_file_warning";
+const ICON_DOWNLOAD: &str = "res://ic_mana_download";
+const ICON_FILTERS: &str = "res://ic_mana_filters_horizontal";
+const ICON_PLUS: &str = "res://ic_mana_plus_large";
+const ICON_MORE: &str = "res://ic_mana_more_vertical";
+const ICON_PAPER: &str = "res://ic_mana_paper";
+const ICON_LINK: &str = "res://ic_mana_link";
+const ICON_SHIELD: &str = "res://ic_mana_shield";
+const ICON_WRENCH: &str = "res://ic_mana_wrench";
+const ICON_HAMMER: &str = "res://ic_mana_hammer";
+const ICON_ERROR: &str = "res://ic_mana_circle_error";
+const ICON_CIRCLE_CHECK: &str = "res://ic_mana_circle_check";
+const ICON_CIRCLE_X: &str = "res://ic_mana_circle_x";
+const ICON_TAG: &str = "res://ic_mana_tag";
+const ICON_HEART: &str = "res://ic_mana_heart";
 
-/// A row that opens a page: `label`, a muted `value` and a chevron, like
-/// Discord's own settings rows. `root > row > [label, wrap > inner > value,
-/// chevron]`
-pub fn nav_row(title: &str, value: &str, press: Press) -> Tree {
-   let mut root = Tree::from_template(&templates().value_row);
-   root.props.retain(|(key, _)| !super::rows::is_radius(*key));
-   root.set(Prop::ACCESSIBILITY_LABEL, Some(text(title)));
-   root.set(
-      Prop::ACCESSIBILITY_ID,
-      Some(text(&format!("phoenix-{title}"))),
-   );
-   if let Some(row) = root.kids.first_mut() {
-      if let Some(label_node) = row.kids.get_mut(0) {
-         label_node.set(Prop::TEXT, Some(text(title)));
-      }
-      if let Some(value_node) = row
-         .kids
-         .get_mut(1)
-         .and_then(|wrap| wrap.kids.get_mut(0))
-         .and_then(|inner| inner.kids.get_mut(0))
-      {
-         value_node.set(Prop::TEXT, Some(text(value)));
-      }
-   }
-   root.press = Some(press);
-   root
+// ---------------------------------------------------------------------------
+// Building blocks, after Discord's design components Valenced uses.
+
+fn press_on() -> Value {
+   templates()
+      .button_row
+      .props
+      .iter()
+      .find(|(key, _)| *key == Prop::ON)
+      .map_or_else(
+         || Value::Arr(vec![text("press")]),
+         |(_, value)| value.clone(),
+      )
 }
 
-/// An icon, a title over a muted subtitle, and no switch, like Valenced's
-/// info rows. Pressable when `press` is set.
-pub fn info_row(icon: &str, title: &str, subtitle: Option<&str>, press: Option<Press>) -> Tree {
-   let mut root = switch_row(Some(icon), title, subtitle, false, Press::Back, Press::Back);
-   if let Some(row) = root.kids.first_mut()
-      && row.kids.len() > 2
-   {
-      row.kids.remove(2);
+/// Makes `tree` answer presses with `press`.
+fn pressable(mut tree: Tree, name: &str, press: Press) -> Tree {
+   tree.set(Prop::ON, Some(press_on()));
+   tree.set(Prop::ROLE, Some(text("button")));
+   tree.set(Prop::ACCESSIBILITY_LABEL, Some(text(name)));
+   tree.set(
+      Prop::ACCESSIBILITY_ID,
+      Some(text(&format!("phoenix-{name}"))),
+   );
+   tree.press = Some(press);
+   tree
+}
+
+fn icon(uri: &str, size: f64, color: i64) -> Tree {
+   node(
+      ViewKind::Image,
+      vec![
+         (Prop::URI, text(uri)),
+         (prop!("width"), Value::F64(size)),
+         (Prop::HEIGHT, Value::F64(size)),
+         (Prop::TINT, Value::I64(color)),
+         (prop!("scale"), Value::Str("fit".to_owned())),
+      ],
+      Vec::new(),
+   )
+}
+
+fn spacer(width: f64) -> Tree {
+   node(
+      ViewKind::View,
+      vec![(prop!("width"), Value::F64(width)), (Prop::HEIGHT, Value::F64(1.0))],
+      Vec::new(),
+   )
+}
+
+fn padded(mut tree: Tree, padding: [f64; 4]) -> Tree {
+   tree.set(Prop::PADDING, Some(Value::Rect(padding)));
+   tree
+}
+
+fn text_fill(value: &str, size: f64, weight: i32, color: i64) -> Tree {
+   let mut node = label(value, size, weight, color);
+   node.set(prop!("width"), Some(Value::Str("fill".to_owned())));
+   node
+}
+
+fn centered_text(value: &str, size: f64, weight: i32, color: i64) -> Tree {
+   let mut node = text_fill(value, size, weight, color);
+   node.set(prop!("textAlign"), Some(Value::Str("center".to_owned())));
+   node
+}
+
+/// A plain view with the settings rows' surface and rounded corners.
+fn surface(kids: Vec<Tree>, padding: f64, gap: f64, radius: f64) -> Tree {
+   node(
+      ViewKind::View,
+      vec![
+         (prop!("direction"), Value::Str("column".to_owned())),
+         (prop!("width"), Value::Str("fill".to_owned())),
+         (prop!("align"), Value::Str("stretch".to_owned())),
+         (prop!("background"), Value::I64(template_color(SURFACE))),
+         (Prop::RADIUS, Value::F64(radius)),
+         (Prop::PADDING, Value::Rect([padding, padding, padding, padding])),
+         (Prop::GAP, Value::F64(gap)),
+      ],
+      kids,
+   )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Variant {
+   Primary,
+   Secondary,
+   Destructive,
+}
+
+impl Variant {
+   fn background(self) -> i64 {
+      match self {
+         Self::Primary => BLURPLE,
+         Self::Secondary => template_color(TRACK),
+         Self::Destructive => 0xFFDA_373C,
+      }
+   }
+
+   fn foreground(self) -> i64 {
+      match self {
+         Self::Primary | Self::Destructive => WHITE,
+         Self::Secondary => Color::Text.argb(),
+      }
+   }
+}
+
+fn colored(mut tree: Tree, background: i64) -> Tree {
+   tree.set(prop!("background"), Some(Value::I64(background)));
+   tree.set(
+      prop!("activeBackground"),
+      Some(Value::I64(background & 0xCCFF_FFFF)),
+   );
+   tree
+}
+
+/// Discord's Button: an optional icon and a label, full width or small.
+fn button(
+   label_text: &str,
+   icon_uri: Option<&str>,
+   variant: Variant,
+   full: bool,
+   press: Press,
+) -> Tree {
+   let mut kids = Vec::new();
+   if let Some(uri) = icon_uri {
+      kids.push(icon(uri, if full { 20.0 } else { 18.0 }, variant.foreground()));
+   }
+   kids.push(label(
+      label_text,
+      if full { 16.0 } else { 15.0 },
+      600,
+      variant.foreground(),
+   ));
+   let mut props = vec![
+      (prop!("direction"), Value::Str("row".to_owned())),
+      (prop!("align"), Value::Str("center".to_owned())),
+      (prop!("justify"), Value::Str("center".to_owned())),
+      (Prop::GAP, Value::F64(8.0)),
+   ];
+   if full {
+      props.extend([
+         (prop!("width"), Value::Str("fill".to_owned())),
+         (Prop::HEIGHT, Value::F64(46.0)),
+         (Prop::RADIUS, Value::F64(12.0)),
+      ]);
+   } else {
+      props.extend([
+         (Prop::HEIGHT, Value::F64(38.0)),
+         (Prop::RADIUS, Value::F64(10.0)),
+         (Prop::PADDING, Value::Rect([16.0, 0.0, 16.0, 0.0])),
+      ]);
+   }
+   let tree = colored(node(ViewKind::View, props, kids), variant.background());
+   pressable(tree, label_text, press)
+}
+
+/// Discord's IconButton: a rounded square holding `icon`, with `caption`
+/// under it for the large one on the plugin options sheet.
+fn icon_button(
+   uri: &str,
+   name: &str,
+   variant: Variant,
+   size: f64,
+   caption: bool,
+   press: Press,
+) -> Tree {
+   let square = colored(
+      node(
+         ViewKind::View,
+         vec![
+            (prop!("width"), Value::F64(size)),
+            (Prop::HEIGHT, Value::F64(size)),
+            (Prop::RADIUS, Value::F64(size * 0.28)),
+            (prop!("align"), Value::Str("center".to_owned())),
+            (prop!("justify"), Value::Str("center".to_owned())),
+         ],
+         vec![icon(uri, size * 0.45, variant.foreground())],
+      ),
+      variant.background(),
+   );
+   if !caption {
+      return pressable(square, name, press);
+   }
+   let tree = node(
+      ViewKind::View,
+      vec![
+         (prop!("direction"), Value::Str("column".to_owned())),
+         (prop!("align"), Value::Str("center".to_owned())),
+         (Prop::GAP, Value::F64(8.0)),
+      ],
+      vec![square, label(name, 14.0, 500, Color::Muted.argb())],
+   );
+   pressable(tree, name, press)
+}
+
+/// The switch of a switch row, alone.
+fn switch(on: bool, press: Press) -> Tree {
+   let mut row_tree = switch_row(None, "", None, on, press, press);
+   row_tree
+      .kids
+      .first_mut()
+      .and_then(|row| row.kids.pop())
+      .unwrap_or_else(|| spacer(0.0))
+}
+
+fn checkbox(checked: bool) -> Tree {
+   let mut props = vec![
+      (prop!("width"), Value::F64(28.0)),
+      (Prop::HEIGHT, Value::F64(28.0)),
+      (Prop::RADIUS, Value::F64(7.0)),
+      (prop!("align"), Value::Str("center".to_owned())),
+      (prop!("justify"), Value::Str("center".to_owned())),
+   ];
+   let kids = if checked {
+      props.push((prop!("background"), Value::I64(BLURPLE)));
+      vec![icon(ICON_CHECK, 18.0, WHITE)]
+   } else {
+      props.extend([
+         (prop!("borderColor"), Value::I64(Color::Muted.argb())),
+         (prop!("borderWidth"), Value::F64(2.0)),
+      ]);
+      Vec::new()
+   };
+   node(ViewKind::View, props, kids)
+}
+
+fn radio(selected: bool) -> Tree {
+   let mut props = vec![
+      (prop!("width"), Value::F64(28.0)),
+      (Prop::HEIGHT, Value::F64(28.0)),
+      (Prop::RADIUS, Value::F64(14.0)),
+      (prop!("align"), Value::Str("center".to_owned())),
+      (prop!("justify"), Value::Str("center".to_owned())),
+   ];
+   let kids = if selected {
+      props.push((prop!("background"), Value::I64(BLURPLE)));
+      vec![node(
+         ViewKind::View,
+         vec![
+            (prop!("width"), Value::F64(10.0)),
+            (Prop::HEIGHT, Value::F64(10.0)),
+            (Prop::RADIUS, Value::F64(5.0)),
+            (prop!("background"), Value::I64(WHITE)),
+         ],
+         Vec::new(),
+      )]
+   } else {
+      props.extend([
+         (prop!("borderColor"), Value::I64(Color::Muted.argb())),
+         (prop!("borderWidth"), Value::F64(2.0)),
+      ]);
+      Vec::new()
+   };
+   node(ViewKind::View, props, kids)
+}
+
+/// A settings row (Discord's TableRow): icon, label over a sub-label, and
+/// what trails them in place of a switch. Pressable when `press` is set.
+fn table_row(
+   icon_uri: Option<&str>,
+   title: &str,
+   subtitle: Option<&str>,
+   trailing: Option<Tree>,
+   press: Option<Press>,
+) -> Tree {
+   let mut root = switch_row(icon_uri, title, subtitle, false, Press::Back, Press::Back);
+   if let Some(row) = root.kids.first_mut() {
+      row.kids.pop();
+      if let Some(trailing) = trailing {
+         row.kids.push(trailing);
+      }
    }
    root.set(Prop::ACCESSIBILITY_CHECKED, None);
    root.press = press;
@@ -113,323 +379,1120 @@ pub fn info_row(icon: &str, title: &str, subtitle: Option<&str>, press: Option<P
    root
 }
 
-fn icon(uri: &str, size: f64) -> Tree {
-   node(
-      ViewKind::Image,
-      vec![
-         (Prop::URI, text(uri)),
-         (prop!("width"), Value::F64(size)),
-         (Prop::HEIGHT, Value::F64(size)),
-         (Prop::TINT, Value::I64(Color::Text.argb())),
-         (prop!("scale"), Value::Str("fit".to_owned())),
-      ],
-      Vec::new(),
-   )
-}
-
-pub fn danger_pill(text_value: &str, press: Press) -> Tree {
-   let mut tree = pill(text_value, press);
+fn danger_row(icon_uri: &str, title: &str, subtitle: Option<&str>, press: Press) -> Tree {
+   let mut row = table_row(Some(icon_uri), title, subtitle, None, Some(press));
    let red = Color::Error.argb();
-   tree.set(prop!("background"), Some(Value::I64(red)));
-   tree.set(prop!("activeBackground"), Some(Value::I64(red & 0xCCFF_FFFF)));
-   tree
+   if let Some(inner) = row.kids.first_mut() {
+      if let Some(icon_node) = inner.kids.get_mut(0) {
+         icon_node.set(Prop::TINT, Some(Value::I64(red)));
+      }
+      if let Some(texts) = inner.kids.get_mut(1) {
+         for text_node in &mut texts.kids {
+            text_node.set(Prop::COLOR, Some(Value::I64(red)));
+         }
+      }
+   }
+   row
 }
 
-/// A section header over cards, which Phoenix's groups would shrink.
+/// A navigation row like Discord's own: icon, label, a muted value and a
+/// chevron. `root > row > [icon, label, value, chevron]`
+fn nav_row(icon_uri: &str, title: &str, value: &str, press: Press) -> Tree {
+   let mut root = button_row(title, icon_uri, Some(press), true);
+   if let Some(row) = root.kids.first_mut() {
+      let mut value_node = label(value, 16.0, 400, Color::Muted.argb());
+      value_node.set(Prop::MARGIN, Some(Value::Rect([0.0, 0.0, 6.0, 0.0])));
+      let at = row.kids.len().saturating_sub(1).max(2);
+      row.kids.insert(at.min(row.kids.len()), value_node);
+   }
+   root
+}
+
+fn header(title: &str) -> Tree {
+   let mut node = Tree::from_template(&templates().header);
+   node.set(Prop::TEXT, Some(text(title)));
+   node
+}
+
+/// Cards under an optional header, which Phoenix's groups would shrink.
 fn card_list(title: &str, cards: Vec<Tree>) -> Tree {
    let mut kids = Vec::new();
    if !title.is_empty() {
-      let mut header = Tree::from_template(&templates().header);
-      header.set(Prop::TEXT, Some(text(title)));
-      kids.push(header);
+      kids.push(header(title));
    }
    kids.extend(cards);
    column(12.0, kids)
 }
 
-/// Valenced's plugin card: icon, bold name and what trails it, then the
-/// description.
-fn listing_card(name: &str, description: &str, trailing: Tree) -> Tree {
-   let mut kids = vec![row(12.0, vec![
-      icon(ICON_PLUGIN, 22.0),
-      grow(label(name, 18.0, 700, Color::Text.argb())),
-      trailing,
-   ])];
-   if !description.is_empty() {
-      kids.push(line(description, Color::Text.argb()));
+/// `rusty-message-logger` as `Rusty Message Logger`, since Sunbird plugins
+/// carry no display name.
+pub fn display_name(name: &str) -> String {
+   name.split(['-', '_'])
+      .filter(|word| !word.is_empty())
+      .map(|word| {
+         let mut chars = word.chars();
+         chars.next().map_or_else(String::new, |first| {
+            first.to_uppercase().chain(chars).collect::<String>()
+         })
+      })
+      .collect::<Vec<_>>()
+      .join(" ")
+}
+
+/// Valenced's search bar with the Filter & Sort button beside it.
+fn search_bar(field: Field, draft: &str, filters: FilterPage) -> Tree {
+   let mut input = text_field(field, None, "Search", draft, InputKind::Text);
+   input.set(prop!("width"), None);
+   input.set(prop!("flex"), Some(Value::F64(1.0)));
+   let filter = pressable(
+      node(
+         ViewKind::View,
+         vec![
+            (prop!("width"), Value::F64(44.0)),
+            (Prop::HEIGHT, Value::F64(44.0)),
+            (prop!("align"), Value::Str("center".to_owned())),
+            (prop!("justify"), Value::Str("center".to_owned())),
+         ],
+         vec![icon(ICON_FILTERS, 26.0, Color::Text.argb())],
+      ),
+      "Filter & Sort",
+      Press::Show(Overlay::Filters(filters)),
+   );
+   row(8.0, vec![input, filter])
+}
+
+// ---------------------------------------------------------------------------
+// Plugin cards.
+
+fn status_icon(plugin: &PluginInfo) -> Option<Tree> {
+   if plugin.state.error().is_some() {
+      return Some(icon(ICON_ERROR, 20.0, Color::Error.argb()));
    }
-   card(kids)
+   pending_update(&plugin.name).then(|| icon(ICON_RELOAD, 20.0, Color::Accent.argb()))
 }
 
-fn status_line(message: &str, color: i64) -> Tree {
-   let mut line = log_line(&[(message.to_owned(), color)]);
-   line.set(Prop::FONT_FAMILY, None);
-   line.set(Prop::FONT_SIZE, Some(Value::F64(14.0)));
-   line.set(Prop::LINE_HEIGHT, Some(Value::F64(18.0)));
-   line
+fn pending_update(name: &str) -> bool {
+   update::found().is_some_and(|found| found.plugins.iter().any(|other| other == name))
 }
 
-fn enabled_count(plugins: &[PluginInfo]) -> usize {
-   plugins.iter().filter(|plugin| plugin.state.is_on()).count()
+/// Valenced's PluginCard: icon and name with what trails them, then the
+/// by-line, repository and description indented under the name.
+fn plugin_card(
+   name: &str,
+   byline: Option<&str>,
+   repository: Option<&str>,
+   description: &str,
+   trailing: Vec<Tree>,
+   press: Press,
+) -> Tree {
+   let mut top = vec![
+      icon(ICON_PLUGIN, 20.0, Color::Text.argb()),
+      grow(label(name, 20.0, 600, Color::Text.argb())),
+   ];
+   top.extend(trailing);
+   let mut info = Vec::new();
+   if let Some(byline) = byline {
+      info.push(text_fill(byline, 16.0, 500, Color::Muted.argb()));
+   }
+   if let Some(repository) = repository {
+      info.push(row(4.0, vec![
+         icon(ICON_GLOBE, 14.0, Color::Muted.argb()),
+         grow(label(repository, 14.0, 500, Color::Muted.argb())),
+      ]));
+   }
+   if !description.is_empty() {
+      info.push(text_fill(description, 16.0, 500, Color::Text.argb()));
+   }
+   let mut kids = vec![row(8.0, top)];
+   if !info.is_empty() {
+      kids.push(padded(column(4.0, info), [28.0, 0.0, 0.0, 0.0]));
+   }
+   let card = surface(kids, 12.0, 6.0, 16.0);
+   pressable(card, name, press)
 }
 
-/// The page Discord's Settings row opens.
-pub fn hub_sections(plugins: &[PluginInfo]) -> Vec<Tree> {
-   let repos = repos::list().len();
-   updates_section()
-      .into_iter()
-      .chain([section("Rusty", vec![
-         nav_row("Rusty", phoenix_runtime::update::VERSION, Press::OpenAbout),
-         nav_row(
-            "Plugins",
-            &format!("{} enabled", enabled_count(plugins)),
-            Press::OpenPlugins,
+fn installed_card(index: usize, plugin: &PluginInfo) -> Tree {
+   let mut trailing = Vec::new();
+   trailing.extend(status_icon(plugin));
+   if !plugin.settings.is_empty() {
+      trailing.push(icon_button(
+         ICON_SETTINGS,
+         "Settings",
+         Variant::Secondary,
+         36.0,
+         false,
+         Press::OpenPlugin(index),
+      ));
+   }
+   if plugin.state.supported() {
+      trailing.push(switch(plugin.state.is_on(), Press::Toggle(index)));
+   }
+   let description = plugin
+      .state
+      .error()
+      .map(|error| format!("Failed: {error}"))
+      .or_else(|| plugin.header.description.clone())
+      .unwrap_or_default();
+   plugin_card(
+      &display_name(&plugin.name),
+      None,
+      None,
+      &description,
+      trailing,
+      Press::Show(Overlay::PluginOptions(index)),
+   )
+}
+
+fn plugin_matches(plugin: &PluginInfo, filter: PluginFilter) -> bool {
+   match filter {
+      PluginFilter::Enabled => plugin.state.is_on(),
+      PluginFilter::Disabled => !plugin.state.is_on(),
+      PluginFilter::Errors => plugin.state.error().is_some(),
+      PluginFilter::PendingUpdate => pending_update(&plugin.name),
+      PluginFilter::Configurable => plugin.state.supported() || !plugin.settings.is_empty(),
+      PluginFilter::Internal => !plugin.installed,
+   }
+}
+
+fn searched(query: &str, fields: &[&str]) -> bool {
+   let query = query.trim().to_lowercase();
+   query.is_empty()
+      || fields
+         .iter()
+         .any(|field| field.to_lowercase().contains(&query))
+}
+
+// ---------------------------------------------------------------------------
+// The Rusty section in Discord's Settings.
+
+pub fn entry_section(plugins: &[PluginInfo]) -> Tree {
+   let enabled = plugins.iter().filter(|plugin| plugin.state.is_on()).count();
+   section("Rusty", vec![
+      nav_row(ICON_RUSTY, "Rusty", update::VERSION, Press::OpenMain),
+      nav_row(
+         ICON_PLUGIN,
+         "Plugins",
+         &format!("{enabled} enabled"),
+         Press::OpenPlugins,
+      ),
+   ])
+}
+
+// ---------------------------------------------------------------------------
+// Pages.
+
+/// Valenced's main page: support card, Rusty, versions, actions, developer.
+pub fn main_sections() -> Vec<Tree> {
+   let support = surface(
+      vec![
+         label("Support Rusty", 24.0, 700, Color::Text.argb()),
+         text_fill(
+            "You can support the development of Rusty by contributing!",
+            18.0,
+            400,
+            Color::Text.argb(),
          ),
-         nav_row("Browse Plugins", "", Press::OpenInstall),
-         nav_row(
-            "Repositories & updates",
-            &format!("{repos} {}", if repos == 1 { "repository" } else { "repositories" }),
-            Press::OpenAdvanced,
-         ),
-      ])])
-      .collect()
-}
-
-pub fn about_sections() -> Vec<Tree> {
+         row(12.0, vec![
+            button("Contribute", Some(ICON_HEART), Variant::Primary, false, Press::OpenSite),
+            grow(spacer(0.0)),
+         ]),
+      ],
+      20.0,
+      14.0,
+      20.0,
+   );
    let hooks = if cfg!(target_os = "ios") {
-      "libphoenix.dylib (vtable slot swap)"
+      "RustyLoader (libphoenix.dylib)"
    } else {
-      "libphoenix.so (ShadowHook)"
+      "RustyLoader (libphoenix.so)"
    };
-   let mut sections = vec![
+   let mut sections = updates_section().into_iter().collect::<Vec<_>>();
+   sections.extend([
+      column(0.0, vec![support]),
       section("Rusty", vec![
-         info_row(ICON_RUSTY, "Rusty", Some(phoenix_runtime::update::VERSION), None),
-         info_row(ICON_REPO, "Loader", Some(hooks), None),
-         info_row(
-            ICON_SOURCE,
+         table_row(
+            Some(ICON_RUSTY),
+            "Rusty",
+            Some(&*format!("{} (production)", update::VERSION)),
+            None,
+            None,
+         ),
+         table_row(Some(ICON_DOWNLOAD), "Loader", Some(hooks), None, None),
+         table_row(
+            Some(ICON_PAPER),
             "Source Code",
-            Some(phoenix_runtime::update::SITE),
+            Some(update::SITE),
+            None,
             Some(Press::OpenSite),
          ),
-         info_row(ICON_LICENSE, "License", Some("EUPL-1.2"), None),
-         info_row(ICON_BOOK, "Based on", Some("Sunbird (sunbird.tools)"), None),
+         table_row(Some(ICON_LINK), "License", Some("EUPL-1.2"), None, None),
+         table_row(Some(ICON_GLOBE), "Based on", Some("Sunbird (sunbird.tools)"), None, None),
       ]),
       section("Versions", vec![
-         info_row(ICON_CONSOLE, "Plugin runtime", Some("QuickJS (rquickjs)"), None),
-         info_row(ICON_PLUGIN, "WASM runtime", Some("wasmtime (Pulley)"), None),
+         table_row(Some(ICON_CONSOLE), "QuickJS", Some("rquickjs 0.14"), None, None),
+         table_row(Some(ICON_PLUGIN), "wasmtime", Some("51.0 (Pulley)"), None, None),
       ]),
       section("Actions", vec![
-         info_row(ICON_RELOAD, "Check for updates", None, Some(Press::CheckUpdates)),
-         info_row(
-            ICON_CONSOLE,
+         table_row(Some(ICON_RELOAD), "Reload Plugins", None, None, Some(Press::ReloadAll)),
+         table_row(
+            Some(ICON_SHIELD),
+            "Enter Recovery Mode",
+            Some(
+               "Run Rusty with every plugin off for one start. Use if plugins are causing \
+                issues.",
+            ),
+            None,
+            Some(Press::EnterRecovery),
+         ),
+         table_row(
+            Some(ICON_CONSOLE),
             "Console",
-            Some("Logs and a JavaScript prompt"),
+            Some("Logs and a JavaScript prompt."),
+            None,
             Some(Press::OpenConsole),
          ),
       ]),
-   ];
+   ]);
    sections.extend(channel_section());
-   sections.push(debug_section());
+   sections.push(section("Developer", vec![
+      table_row(
+         Some(ICON_WRENCH),
+         "Developer Mode",
+         Some(
+            "Opens a debug shell on 127.0.0.1:4242 for development. Makes client mod \
+             detection easier. Use with caution.",
+         ),
+         Some(switch(
+            phoenix_runtime::remote_shell_enabled(),
+            Press::ToggleRemoteShell,
+         )),
+         Some(Press::ToggleRemoteShell),
+      ),
+      table_row(
+         Some(ICON_HAMMER),
+         "Staff Settings",
+         Some("Allows accessing Discord's Staff Settings. Relaunch Discord to apply."),
+         Some(switch(phoenix_runtime::staff_enabled(), Press::ToggleStaff)),
+         Some(Press::ToggleStaff),
+      ),
+   ]));
    sections
 }
 
-/// Installed plugins, one card each, with Browse Plugins first in place of
-/// Valenced's add button.
-pub fn plugins_sections(plugins: &[PluginInfo]) -> Vec<Tree> {
-   let mut sections = vec![section("", vec![info_row(
-      ICON_PLUGIN,
-      "Browse Plugins",
-      Some("Install plugins from your repositories"),
-      Some(Press::OpenInstall),
-   )])];
-   if plugins.is_empty() {
-      sections.push(section("", vec![info_row(
-         ICON_FILTER,
-         "No plugins installed",
-         None,
-         None,
-      )]));
-   }
-   for (index, plugin) in plugins.iter().enumerate() {
-      let row = if plugin.state.supported() {
-         let subtitle = plugin
-            .state
-            .error()
-            .map(|error| format!("Failed: {error}"))
-            .or_else(|| plugin.header.description.clone());
-         switch_row(
-            Some(ICON_PLUGIN),
-            &plugin.name,
-            subtitle.as_deref(),
-            plugin.state.is_on(),
-            Press::OpenPlugin(index),
-            Press::Toggle(index),
-         )
-      } else {
-         info_row(
-            ICON_PLUGIN,
-            &plugin.name,
-            Some("Unsupported on this device"),
-            Some(Press::OpenPlugin(index)),
-         )
-      };
-      sections.push(section("", vec![row]));
-   }
-   sections
-}
-
-/// One listing as Browse shows it, trailing Install, or Settings once it is
-/// installed.
-fn browse_card(plugin: &Listed, plugins: &[PluginInfo], install: Press) -> Tree {
-   let description = plugin.warning.as_ref().map_or_else(
-      || plugin.description.clone(),
-      |warning| format!("{} \u{26A0} {warning}", plugin.description),
-   );
-   let trailing = match plugins
+/// Valenced's Plugins page: search, Filter & Sort, one card per plugin.
+pub fn plugins_sections(plugins: &[PluginInfo], filters: &Filters, search: &str) -> Vec<Tree> {
+   let mut shown = plugins
       .iter()
-      .position(|other| other.name == plugin.name)
-   {
-      Some(index) => pill("Settings", Press::OpenPlugin(index)),
-      None => pill("Install", install),
+      .enumerate()
+      .filter(|(_, plugin)| {
+         let picked = &filters.plugins;
+         let passes = picked.is_empty()
+            || if filters.match_all {
+               picked.iter().all(|filter| plugin_matches(plugin, *filter))
+            } else {
+               picked.iter().any(|filter| plugin_matches(plugin, *filter))
+            };
+         passes
+            && searched(search, &[
+               plugin.name.as_str(),
+               display_name(&plugin.name).as_str(),
+               plugin.header.description.as_deref().unwrap_or(""),
+            ])
+      })
+      .collect::<Vec<_>>();
+   match filters.sort {
+      PluginSort::Name => shown.sort_by_key(|(_, plugin)| display_name(&plugin.name)),
+      PluginSort::EnabledFirst => {
+         shown.sort_by_key(|(_, plugin)| (!plugin.state.is_on(), display_name(&plugin.name)));
+      },
+   }
+   if filters.reverse {
+      shown.reverse();
+   }
+   let cards = if shown.is_empty() {
+      vec![centered_text(
+         if plugins.is_empty() {
+            "No plugins installed. Tap + to browse plugins."
+         } else {
+            "No plugins match your search and filters."
+         },
+         16.0,
+         500,
+         Color::Muted.argb(),
+      )]
+   } else {
+      shown
+         .into_iter()
+         .map(|(index, plugin)| installed_card(index, plugin))
+         .collect()
    };
-   listing_card(&plugin.name, &description, trailing)
+   vec![
+      search_bar(Field::SearchPlugins, search, FilterPage::Plugins),
+      card_list("", cards),
+      // Room under the last card for the add button.
+      spacer_block(72.0),
+   ]
 }
 
-/// Every plugin Rusty's catalog and the repositories list, by name, the first
-/// listing of a name winning.
-pub fn browse_sections(
-   status: Option<&(String, i64)>,
-   plugins: &[PluginInfo],
-   url_draft: &str,
-) -> Vec<Tree> {
-   let mut problems = Vec::new();
-   let mut listings = Vec::<(Listed, Press)>::new();
-   match phoenix_runtime::update::catalog() {
-      Catalog::Loaded(listed) => {
-         for (index, plugin) in listed.into_iter().enumerate() {
-            listings.push((plugin, Press::Listed(index)));
-         }
-      },
-      Catalog::Failed(err) => problems.push(format!("Rusty Plugins: {err}")),
-      Catalog::Unfetched | Catalog::Loading => {},
-   }
-   let mut loading = false;
-   for (repo_index, repo) in repos::list().into_iter().enumerate() {
-      match &repo.state {
-         Fetch::Loaded(listed) => {
-            for (index, plugin) in listed.iter().enumerate() {
-               listings.push((plugin.clone(), Press::RepoListed(repo_index, index)));
-            }
-         },
-         Fetch::Failed(err) => problems.push(format!("{}: {err}", repo.label())),
-         Fetch::Unfetched | Fetch::Loading => loading = true,
+fn spacer_block(height: f64) -> Tree {
+   node(
+      ViewKind::View,
+      vec![
+         (prop!("width"), Value::Str("fill".to_owned())),
+         (Prop::HEIGHT, Value::F64(height)),
+      ],
+      Vec::new(),
+   )
+}
+
+/// Every listing on Browse: Rusty's catalog, then each repository that is on,
+/// by name, the first listing of a name winning.
+pub fn listings() -> Vec<(Listed, Listing, String)> {
+   let mut listings = Vec::new();
+   if let Catalog::Loaded(listed) = update::catalog() {
+      for (index, plugin) in listed.into_iter().enumerate() {
+         listings.push((plugin, Listing::Catalog(index), "Rusty Plugins".to_owned()));
       }
    }
-   listings.retain(|(plugin, _)| plugin.platform.supported());
-   listings.sort_by_key(|(plugin, _)| plugin.name.to_lowercase());
-   listings.dedup_by(|later, earlier| later.0.name == earlier.0.name);
-
-   let mut sections = Vec::new();
-   if let Some((message, color)) = status {
-      sections.push(section("", vec![status_line(message, *color)]));
+   for (repo_index, repo) in repos::list().iter().enumerate() {
+      if !repos::enabled(&repo.url) {
+         continue;
+      }
+      if let Fetch::Loaded(listed) = &repo.state {
+         for (index, plugin) in listed.iter().enumerate() {
+            listings.push((plugin.clone(), Listing::Repo(repo_index, index), repo.label()));
+         }
+      }
    }
+   listings.retain(|(plugin, ..)| plugin.platform.supported());
+   listings
+}
+
+/// The listing `listing` names, with its repository's label.
+pub fn listing(listing: Listing) -> Option<(Listed, String)> {
+   match listing {
+      Listing::Catalog(index) => {
+         match update::catalog() {
+            Catalog::Loaded(listed) => {
+               listed
+                  .into_iter()
+                  .nth(index)
+                  .map(|plugin| (plugin, "Rusty Plugins".to_owned()))
+            },
+            _ => None,
+         }
+      },
+      Listing::Repo(repo, index) => {
+         let repo = repos::list().into_iter().nth(repo)?;
+         match &repo.state {
+            Fetch::Loaded(listed) => listed.get(index).map(|plugin| (plugin.clone(), repo.label())),
+            _ => None,
+         }
+      },
+   }
+}
+
+fn listing_description(plugin: &Listed) -> String {
+   plugin.warning.as_ref().map_or_else(
+      || plugin.description.clone(),
+      |warning| format!("{} \u{26A0} {warning}", plugin.description),
+   )
+}
+
+/// Valenced's Browse Plugins page.
+pub fn browse_sections(plugins: &[PluginInfo], filters: &Filters, search: &str) -> Vec<Tree> {
+   let mut problems = Vec::new();
+   let mut loading = matches!(update::catalog(), Catalog::Unfetched | Catalog::Loading);
+   if let Catalog::Failed(err) = update::catalog() {
+      problems.push(format!("Rusty Plugins: {err}"));
+   }
+   for repo in repos::list() {
+      if !repos::enabled(&repo.url) {
+         continue;
+      }
+      match &repo.state {
+         Fetch::Failed(err) => problems.push(format!("{}: {err}", repo.label())),
+         Fetch::Unfetched | Fetch::Loading => loading = true,
+         Fetch::Loaded(_) => {},
+      }
+   }
+   let mut shown = listings()
+      .into_iter()
+      .filter(|(plugin, listing, _)| {
+         let hidden = matches!(listing, Listing::Repo(repo, _)
+            if repos::list().get(*repo).is_some_and(|repo| filters.hidden_repos.contains(&repo.url)));
+         !hidden
+            && searched(search, &[
+               plugin.name.as_str(),
+               display_name(&plugin.name).as_str(),
+               plugin.description.as_str(),
+            ])
+      })
+      .collect::<Vec<_>>();
+   shown.sort_by_key(|(plugin, ..)| display_name(&plugin.name));
+   shown.dedup_by(|later, earlier| later.0.name == earlier.0.name);
+   if filters.browse_reverse {
+      shown.reverse();
+   }
+
+   let mut cards = Vec::new();
    for problem in problems {
-      sections.push(section("", vec![status_line(
+      cards.push(text_fill(
          &format!("Didn't load {problem}"),
+         14.0,
+         500,
          Color::Error.argb(),
-      )]));
+      ));
    }
    if loading {
-      sections.push(section("", vec![button_row(
-         "Loading repositories...",
-         ICON_PLUGIN,
-         None,
-         false,
-      )]));
+      cards.push(centered_text("Loading plugins...", 16.0, 500, Color::Muted.argb()));
    }
-   sections.push(card_list(
-      "",
-      listings
-         .iter()
-         .map(|(plugin, press)| browse_card(plugin, plugins, *press))
-         .collect(),
-   ));
-   sections.extend([
-      section("Install from a URL", vec![text_field(
-         Field::Install,
-         Some(ICON_PLUGIN),
-         "https://example.com/plugin.js",
-         url_draft,
-         InputKind::Text,
-      )]),
-      section("Install from a file", vec![button_row(
-         "Choose a .js or .wasm file",
-         ICON_FILE,
-         Some(Press::PickFile),
-         false,
-      )]),
-   ]);
-   sections
+   for (plugin, listing, repo) in shown {
+      let installed = plugins.iter().position(|other| other.name == plugin.name);
+      let trailing = match installed.and_then(|index| plugins.get(index).map(|info| (index, info))) {
+         Some((index, info)) => {
+            let mut trailing = Vec::new();
+            if !info.settings.is_empty() {
+               trailing.push(icon_button(
+                  ICON_SETTINGS,
+                  "Settings",
+                  Variant::Secondary,
+                  36.0,
+                  false,
+                  Press::OpenPlugin(index),
+               ));
+            }
+            if info.state.supported() {
+               trailing.push(switch(info.state.is_on(), Press::Toggle(index)));
+            }
+            trailing
+         },
+         None => {
+            vec![button(
+               "Install",
+               Some(ICON_DOWNLOAD),
+               Variant::Primary,
+               false,
+               Press::Show(Overlay::ConfirmInstall(listing)),
+            )]
+         },
+      };
+      let press = installed.map_or(Press::Show(Overlay::ConfirmInstall(listing)), |index| {
+         Press::Show(Overlay::PluginOptions(index))
+      });
+      cards.push(plugin_card(
+         &display_name(&plugin.name),
+         None,
+         Some(repo.as_str()),
+         &listing_description(&plugin),
+         trailing,
+         press,
+      ));
+   }
+   if cards.is_empty() {
+      cards.push(centered_text(
+         "No plugins match your search and filters.",
+         16.0,
+         500,
+         Color::Muted.argb(),
+      ));
+   }
+   vec![
+      search_bar(Field::SearchBrowse, search, FilterPage::Browse),
+      card_list("", cards),
+   ]
+}
+
+fn last_checked_text() -> String {
+   let Some(at) = update::last_checked() else {
+      return "Not checked since Discord started".to_owned();
+   };
+   let now = std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .map_or(at, |now| now.as_secs());
+   let ago = now.saturating_sub(at);
+   let when = match ago {
+      0..60 => "just now".to_owned(),
+      60..3600 => format!("{} min ago", ago / 60),
+      _ => format!("{} h ago", ago / 3600),
+   };
+   format!("Last checked: {when}")
 }
 
 /// Valenced's Advanced page: add a repository, the repositories, updates.
-pub fn advanced_sections(status: Option<&(String, i64)>, repo_draft: &str) -> Vec<Tree> {
-   let mut sections = vec![section("Repository URL", vec![text_field(
-      Field::AddRepo,
-      None,
-      "https://plugins.example/index.json or owner/repo",
-      repo_draft,
-      InputKind::Text,
-   )])];
-   sections.push(column(0.0, vec![super::cards::button(
+pub fn advanced_sections(repo_draft: &str, install_draft: &str) -> Vec<Tree> {
+   let mut add = button(
       "Add repository",
+      None,
+      Variant::Primary,
+      true,
       Press::AddRepo,
-   )]));
-   if let Some((message, color)) = status {
-      sections.push(section("", vec![status_line(message, *color)]));
+   );
+   if repo_draft.trim().is_empty() {
+      add.set(prop!("opacity"), Some(Value::F64(0.5)));
    }
-   let mut cards = vec![card(vec![row(12.0, vec![
-      icon(ICON_LOCK, 24.0),
-      grow(column(2.0, vec![
-         label("Rusty", 17.0, 700, Color::Text.argb()),
-         label("Plugins built into Rusty.", 14.0, 400, Color::Muted.argb()),
-      ])),
-   ])])];
+   let mut repo_rows = vec![table_row(
+      Some(ICON_LOCK),
+      "Rusty",
+      Some("Plugins built into Rusty."),
+      None,
+      None,
+   )];
    for (index, repo) in repos::list().iter().enumerate() {
       let detail = match &repo.state {
          Fetch::Loaded(listed) => format!("{} plugins \u{00B7} {}", listed.len(), repo.url),
          Fetch::Failed(err) => format!("Didn't load: {err}"),
          Fetch::Unfetched | Fetch::Loading => repo.url.clone(),
       };
-      cards.push(card(vec![row(12.0, vec![
-         icon(ICON_REPO, 24.0),
-         grow(column(2.0, vec![
-            label(&repo.label(), 17.0, 700, Color::Text.argb()),
-            label(&detail, 14.0, 400, Color::Muted.argb()),
-         ])),
-         danger_pill("Remove", Press::RemoveRepo(index)),
-      ])]));
+      let trailing = row(10.0, vec![
+         icon_button(
+            ICON_MORE,
+            "Remove repository",
+            Variant::Secondary,
+            36.0,
+            false,
+            Press::Show(Overlay::ConfirmRemoveRepo(index)),
+         ),
+         switch(repos::enabled(&repo.url), Press::ToggleRepo(index)),
+      ]);
+      let mut row_tree = table_row(Some(ICON_GLOBE), &repo.label(), Some(&*detail), None, None);
+      if let Some(inner) = row_tree.kids.first_mut() {
+         inner.kids.push(trailing);
+      }
+      repo_rows.push(row_tree);
    }
-   sections.push(card_list("Repositories", cards));
-   sections.push(section("Updates", vec![
-      info_row(
-         ICON_RELOAD,
-         "Check for updates",
-         Some("Rusty, and plugins from Rusty and your repositories"),
-         Some(Press::CheckUpdates),
+   vec![
+      column(12.0, vec![
+         header("Repository URL"),
+         text_field(
+            Field::AddRepo,
+            None,
+            "https://plugins.local/index.json",
+            repo_draft,
+            InputKind::Text,
+         ),
+         add,
+      ]),
+      section("Repositories", repo_rows),
+      section("Updates", vec![
+         table_row(
+            None,
+            "Update plugins automatically",
+            Some("Check repositories and apply plugin updates after startup."),
+            Some(switch(update::auto_update(), Press::ToggleAutoUpdate)),
+            Some(Press::ToggleAutoUpdate),
+         ),
+         table_row(
+            Some(ICON_RELOAD),
+            "Check for updates",
+            Some(&*last_checked_text()),
+            None,
+            Some(Press::CheckUpdates),
+         ),
+         table_row(
+            Some(ICON_GLOBE),
+            "Refresh repositories",
+            None,
+            None,
+            Some(Press::RefreshRepos),
+         ),
+      ]),
+      section("Install", vec![
+         text_field(
+            Field::Install,
+            Some(ICON_LINK),
+            "https://example.com/plugin.js",
+            install_draft,
+            InputKind::Text,
+         ),
+         table_row(
+            Some(ICON_FILE),
+            "Install from a file",
+            Some("A .js or .wasm plugin"),
+            None,
+            Some(Press::PickFile),
+         ),
+      ]),
+      section("Advanced", vec![table_row(
+         Some(ICON_GLOBE),
+         "Restore default repository",
+         None,
+         None,
+         Some(Press::RestoreRepo),
+      )]),
+   ]
+}
+
+// ---------------------------------------------------------------------------
+// Sheets and dialogs.
+
+/// A Discord bottom sheet holding `kids`, closed by swiping it away.
+fn sheet(kids: Vec<Tree>) -> Tree {
+   let mut root = Tree::from_template(&templates().sheet);
+   root.press = Some(Press::CloseOverlay);
+   // `sheet > scroll > padding > column`
+   let content = root
+      .kids
+      .first_mut()
+      .and_then(|scroll| scroll.kids.first_mut())
+      .and_then(|padding| padding.kids.first_mut());
+   if let Some(content) = content {
+      content.kids = kids;
+   } else {
+      root.kids = vec![column(24.0, kids)];
+   }
+   root
+}
+
+/// Discord's AlertModal: a centered card with a title, content and buttons.
+fn alert(title: &str, content: Vec<Tree>, actions: Vec<Tree>) -> Tree {
+   let mut kids = vec![centered_text(title, 22.0, 700, Color::Text.argb())];
+   kids.extend(content);
+   kids.push(column(12.0, actions));
+   let card = node(
+      ViewKind::View,
+      vec![
+         (prop!("direction"), Value::Str("column".to_owned())),
+         (prop!("width"), Value::Str("fill".to_owned())),
+         (prop!("align"), Value::Str("stretch".to_owned())),
+         (prop!("background"), Value::I64(template_color(0xFF24_2429))),
+         (Prop::RADIUS, Value::F64(28.0)),
+         (Prop::PADDING, Value::Rect([24.0, 28.0, 24.0, 24.0])),
+         (Prop::GAP, Value::F64(24.0)),
+      ],
+      kids,
+   );
+   let mut modal = node(
+      ViewKind::Modal,
+      vec![
+         (prop!("dismissible"), Value::Bool(true)),
+         (prop!("scrim"), Value::Bool(true)),
+         (prop!("scrimColor"), Value::I64(0xFF00_0000)),
+         (prop!("scrimOpacity"), Value::F64(0.7)),
+         (Prop::ON, Value::Arr(vec![text("dismiss")])),
+      ],
+      vec![node(
+         ViewKind::View,
+         vec![
+            (prop!("direction"), Value::Str("column".to_owned())),
+            (prop!("width"), Value::Str("fill".to_owned())),
+            (Prop::HEIGHT, Value::Str("fill".to_owned())),
+            (prop!("align"), Value::Str("stretch".to_owned())),
+            (prop!("justify"), Value::Str("center".to_owned())),
+            (Prop::PADDING, Value::Rect([20.0, 0.0, 20.0, 0.0])),
+         ],
+         vec![card],
+      )],
+   );
+   modal.press = Some(Press::CloseOverlay);
+   modal
+}
+
+fn confirm_text(lead: &str, strong: &str, tail: &str) -> Tree {
+   centered_text(&format!("{lead}{strong}{tail}"), 16.0, 500, Color::Text.argb())
+}
+
+fn sheet_title(title: &str) -> Tree {
+   centered_text(title, 20.0, 700, Color::Text.argb())
+}
+
+fn check_row(
+   icon_uri: Option<&str>,
+   title: &str,
+   subtitle: Option<&str>,
+   checked: bool,
+   press: Press,
+) -> Tree {
+   table_row(icon_uri, title, subtitle, Some(checkbox(checked)), Some(press))
+}
+
+fn radio_row(icon_uri: Option<&str>, title: &str, selected: bool, press: Press) -> Tree {
+   table_row(icon_uri, title, None, Some(radio(selected)), Some(press))
+}
+
+fn switch_table_row(title: &str, subtitle: Option<&str>, on: bool, press: Press) -> Tree {
+   table_row(None, title, subtitle, Some(switch(on, press)), Some(press))
+}
+
+fn plugin_filters_sheet(filters: &Filters) -> Tree {
+   let checked = |filter| filters.plugins.contains(&filter);
+   let rows = [
+      (PluginFilter::Enabled, ICON_CIRCLE_CHECK, "Enabled", None),
+      (PluginFilter::Disabled, ICON_CIRCLE_X, "Disabled", None),
+      (PluginFilter::Errors, ICON_ERROR, "Has Errors", None),
+      (PluginFilter::PendingUpdate, ICON_RELOAD, "Pending Update", None),
+      (
+         PluginFilter::Configurable,
+         ICON_SETTINGS,
+         "Configurable",
+         Some("Can be toggled or have settings that can be configured."),
       ),
-      info_row(
-         ICON_REPO,
-         "Refresh repositories",
-         Some("Load every repository's plugin list again"),
-         Some(Press::RefreshRepos),
+      (PluginFilter::Internal, ICON_RUSTY, "Internal", Some("Included with Rusty.")),
+   ]
+   .into_iter()
+   .map(|(filter, icon_uri, title, subtitle)| {
+      check_row(
+         Some(icon_uri),
+         title,
+         subtitle,
+         checked(filter),
+         Press::ToggleFilter(filter),
+      )
+   })
+   .collect();
+   sheet(vec![
+      sheet_title("Filter & Sort"),
+      section("Filter by", rows),
+      section("", vec![switch_table_row(
+         "Match all",
+         Some("Plugins must match all selected filters to show up."),
+         filters.match_all,
+         Press::ToggleMatchAll,
+      )]),
+      section("Sort by", vec![
+         radio_row(
+            Some(ICON_ID),
+            "Name",
+            filters.sort == PluginSort::Name,
+            Press::Sort(PluginSort::Name),
+         ),
+         radio_row(
+            Some(ICON_CIRCLE_CHECK),
+            "Enabled first",
+            filters.sort == PluginSort::EnabledFirst,
+            Press::Sort(PluginSort::EnabledFirst),
+         ),
+      ]),
+      section("", vec![switch_table_row(
+         "Reverse results",
+         None,
+         filters.reverse,
+         Press::ToggleReverse(FilterPage::Plugins),
+      )]),
+   ])
+}
+
+fn browse_filters_sheet(filters: &Filters) -> Tree {
+   let mut repo_rows = Vec::new();
+   if matches!(update::catalog(), Catalog::Loaded(ref listed) if !listed.is_empty()) {
+      repo_rows.push(check_row(None, "Rusty Plugins", Some(update::SITE), true, Press::Measure));
+   }
+   for (index, repo) in repos::list().iter().enumerate() {
+      if !repos::enabled(&repo.url) {
+         continue;
+      }
+      repo_rows.push(check_row(
+         None,
+         &repo.label(),
+         Some(&*repo.url),
+         !filters.hidden_repos.contains(&repo.url),
+         Press::ToggleRepoFilter(index),
+      ));
+   }
+   sheet(vec![
+      sheet_title("Filter & Sort"),
+      section("Filter by Repositories", repo_rows),
+      section("Sort by", vec![radio_row(Some(ICON_ID), "Name (A-Z)", true, Press::Measure)]),
+      section("", vec![switch_table_row(
+         "Reverse results",
+         None,
+         filters.browse_reverse,
+         Press::ToggleReverse(FilterPage::Browse),
+      )]),
+   ])
+}
+
+fn status_text(plugin: &PluginInfo) -> String {
+   let mut parts = Vec::new();
+   match &plugin.state {
+      PluginState::On => parts.push("Enabled, Started".to_owned()),
+      PluginState::Off => parts.push("Disabled".to_owned()),
+      PluginState::Failed(error) => parts.push(format!("Failed: {error}")),
+      PluginState::Unsupported { .. } => parts.push("Unsupported on this device".to_owned()),
+   }
+   if pending_update(&plugin.name) {
+      parts.push("Pending Update".to_owned());
+   }
+   if phoenix_runtime::safe_mode() {
+      parts.push("Recovery Mode".to_owned());
+   }
+   parts.join(", ")
+}
+
+/// Valenced's plugin options sheet.
+fn plugin_options_sheet(index: usize, plugin: &PluginInfo) -> Tree {
+   let name = display_name(&plugin.name);
+   let byline = match (&plugin.header.author, &plugin.header.version) {
+      (Some(author), Some(version)) => Some(format!("by {author} \u{2022} {version}")),
+      (Some(author), None) => Some(format!("by {author}")),
+      (None, Some(version)) => Some(version.clone()),
+      (None, None) => None,
+   };
+   let mut info_trailing = Vec::new();
+   info_trailing.extend(status_icon(plugin));
+   if plugin.state.supported() {
+      info_trailing.push(switch(plugin.state.is_on(), Press::Toggle(index)));
+   }
+   let mut top = vec![
+      icon(ICON_PLUGIN, 20.0, Color::Text.argb()),
+      grow(label(&name, 20.0, 600, Color::Text.argb())),
+   ];
+   top.extend(info_trailing);
+   let mut info = Vec::new();
+   if let Some(byline) = &byline {
+      info.push(text_fill(byline, 16.0, 500, Color::Muted.argb()));
+   }
+   if let Some(description) = &plugin.header.description {
+      info.push(text_fill(description, 16.0, 500, Color::Text.argb()));
+   }
+   let info_block = column(6.0, vec![
+      row(8.0, top),
+      padded(column(4.0, info), [28.0, 0.0, 0.0, 0.0]),
+   ]);
+
+   let mut actions = Vec::new();
+   if !plugin.settings.is_empty() {
+      actions.push(icon_button(
+         ICON_SETTINGS,
+         "Settings",
+         Variant::Secondary,
+         56.0,
+         true,
+         Press::OpenPlugin(index),
+      ));
+   }
+   if plugin.state.supported() {
+      let running = plugin.state.is_on();
+      actions.push(icon_button(
+         if running { ICON_STOP } else { ICON_PLAY },
+         if running { "Stop" } else { "Start" },
+         Variant::Secondary,
+         56.0,
+         true,
+         Press::Toggle(index),
+      ));
+   }
+   actions.push(icon_button(
+      ICON_CLEAR,
+      "Clear Data",
+      Variant::Secondary,
+      56.0,
+      true,
+      Press::Show(Overlay::ConfirmClearData(index)),
+   ));
+   if plugin.installed {
+      actions.push(icon_button(
+         ICON_TRASH,
+         "Uninstall",
+         Variant::Destructive,
+         56.0,
+         true,
+         Press::Show(Overlay::ConfirmUninstall(index)),
+      ));
+   }
+   let mut actions_row = row(0.0, actions);
+   actions_row.set(prop!("justify"), Some(Value::Str("spaceAround".to_owned())));
+   let actions_row = padded(actions_row, [8.0, 16.0, 8.0, 16.0]);
+
+   let mut errors = Vec::new();
+   if let Some(error) = plugin.state.error() {
+      errors.push(section("", vec![danger_row(
+         ICON_ERROR,
+         "Errors",
+         Some(&*format!("{error}. Tap to copy.")),
+         Press::CopyId(index),
+      )]));
+   }
+
+   let repository = repos::sources()
+      .get(&plugin.name)
+      .map(|url| format!("{} ({url})", repos::label(url)))
+      .unwrap_or_else(|| {
+         if plugin.installed {
+            "A file, a link or Rusty's catalog".to_owned()
+         } else {
+            "Built into Rusty".to_owned()
+         }
+      });
+   let mut updates = Vec::new();
+   if plugin.installed {
+      updates.push(table_row(
+         Some(ICON_RELOAD),
+         "Allow updates",
+         repos::held(&plugin.name)
+            .then_some("Kept at its installed version until you allow updates again."),
+         Some(switch(!repos::held(&plugin.name), Press::ToggleHeld(index))),
+         Some(Press::ToggleHeld(index)),
+      ));
+   }
+   updates.push(table_row(Some(ICON_GLOBE), "Repository", Some(&*repository), None, None));
+   updates.push(table_row(
+      Some(ICON_TAG),
+      "Version",
+      Some(plugin.header.version.as_deref().unwrap_or("-")),
+      None,
+      None,
+   ));
+
+   let permissions = if plugin.permissions.is_empty() {
+      "Its own settings and storage only".to_owned()
+   } else {
+      plugin
+         .permissions
+         .iter()
+         .map(|permission| permission.label())
+         .collect::<Vec<_>>()
+         .join(", ")
+   };
+   let advanced = vec![
+      table_row(Some(ICON_ID), "ID", Some(&*plugin.name), None, Some(Press::CopyId(index))),
+      table_row(Some(ICON_INFO), "Status", Some(&*status_text(plugin)), None, None),
+      table_row(Some(ICON_FLAG), "Permissions", Some(&*permissions), None, None),
+   ];
+
+   let mut kids = vec![padded(info_block, [0.0, 8.0, 0.0, 0.0]), actions_row];
+   kids.extend(errors);
+   kids.push(section("Updates", updates));
+   kids.push(section("Advanced", advanced));
+   sheet(kids)
+}
+
+fn install_alert(listing: Listing) -> Option<Tree> {
+   let (plugin, repo) = self::listing(listing)?;
+   let name = display_name(&plugin.name);
+   let mut card_kids = vec![row(8.0, vec![
+      icon(ICON_PLUGIN, 20.0, Color::Text.argb()),
+      grow(label(&name, 20.0, 600, Color::Text.argb())),
+   ])];
+   let mut info = vec![row(4.0, vec![
+      icon(ICON_GLOBE, 16.0, Color::Muted.argb()),
+      grow(label(&repo, 16.0, 500, Color::Muted.argb())),
+   ])];
+   let description = listing_description(&plugin);
+   if !description.is_empty() {
+      info.push(text_fill(&description, 17.0, 500, Color::Text.argb()));
+   }
+   card_kids.push(padded(column(6.0, info), [28.0, 0.0, 0.0, 0.0]));
+   let mut card = surface(card_kids, 16.0, 8.0, 20.0);
+   card.set(
+      prop!("background"),
+      Some(Value::I64(template_color(0xFF2B_2B31))),
+   );
+   Some(alert(&format!("Install {name}?"), vec![card], vec![
+      button(
+         "Install",
+         None,
+         Variant::Primary,
+         true,
+         Press::Confirm(Overlay::ConfirmInstall(listing)),
       ),
-   ]));
-   sections.push(section("Advanced", vec![info_row(
-      ICON_SETTINGS,
-      "Restore default repository",
-      Some("Add Sunbird Plugins back"),
-      Some(Press::RestoreRepo),
-   )]));
-   sections
+      button("Cancel", None, Variant::Secondary, true, Press::CloseOverlay),
+   ]))
+}
+
+/// The sheet or dialog `overlay` shows, if what it names still exists.
+pub fn overlay(overlay: Overlay, plugins: &[PluginInfo], filters: &Filters) -> Option<Tree> {
+   let plugin = |index: usize| plugins.get(index);
+   match overlay {
+      Overlay::PluginOptions(index) => {
+         plugin(index).map(|info| plugin_options_sheet(index, info))
+      },
+      Overlay::Filters(FilterPage::Plugins) => Some(plugin_filters_sheet(filters)),
+      Overlay::Filters(FilterPage::Browse) => Some(browse_filters_sheet(filters)),
+      Overlay::ConfirmInstall(listing) => install_alert(listing),
+      Overlay::ConfirmUninstall(index) => {
+         plugin(index).map(|info| {
+            let name = display_name(&info.name);
+            alert(
+               &format!("Uninstall {name}?"),
+               vec![confirm_text("Are you sure you want to uninstall ", &name, "?")],
+               vec![
+                  button(
+                     "Uninstall",
+                     None,
+                     Variant::Destructive,
+                     true,
+                     Press::Confirm(overlay),
+                  ),
+                  button("Cancel", None, Variant::Secondary, true, Press::CloseOverlay),
+               ],
+            )
+         })
+      },
+      Overlay::ConfirmClearData(index) => {
+         plugin(index).map(|info| {
+            let name = display_name(&info.name);
+            alert(
+               "Clear plugin data?",
+               vec![confirm_text(
+                  "This deletes everything ",
+                  &name,
+                  " saved and restarts it. This can't be undone.",
+               )],
+               vec![
+                  button("Clear", None, Variant::Destructive, true, Press::Confirm(overlay)),
+                  button("Cancel", None, Variant::Secondary, true, Press::CloseOverlay),
+               ],
+            )
+         })
+      },
+      Overlay::ConfirmRemoveRepo(index) => {
+         repos::list().get(index).map(|repo| {
+            alert(
+               "Remove repository?",
+               vec![confirm_text(
+                  "Plugins installed from ",
+                  &repo.label(),
+                  " stay installed but won't update.",
+               )],
+               vec![
+                  button("Remove", None, Variant::Destructive, true, Press::Confirm(overlay)),
+                  button("Cancel", None, Variant::Secondary, true, Press::CloseOverlay),
+               ],
+            )
+         })
+      },
+   }
+}
+
+/// The add button at the Plugins page's bottom right, opening Browse.
+pub fn add_button() -> Tree {
+   let mut fab = colored(
+      node(
+         ViewKind::View,
+         vec![
+            (prop!("absolute"), Value::Bool(true)),
+            (prop!("gravity"), Value::Str("bottom|end".to_owned())),
+            (Prop::MARGIN, Value::Rect([0.0, 0.0, 20.0, 40.0])),
+            (prop!("width"), Value::F64(64.0)),
+            (Prop::HEIGHT, Value::F64(64.0)),
+            (Prop::RADIUS, Value::F64(20.0)),
+            (prop!("align"), Value::Str("center".to_owned())),
+            (prop!("justify"), Value::Str("center".to_owned())),
+         ],
+         vec![icon(ICON_PLUS, 30.0, WHITE)],
+      ),
+      BLURPLE,
+   );
+   fab = pressable(fab, "Browse Plugins", Press::OpenInstall);
+   fab
+}
+
+/// The gear at the Plugins page header's end, opening Advanced.
+pub fn header_gear() -> Tree {
+   pressable(
+      node(
+         ViewKind::View,
+         vec![
+            (prop!("width"), Value::F64(44.0)),
+            (Prop::HEIGHT, Value::F64(44.0)),
+            (Prop::MARGIN, Value::Rect([0.0, 0.0, 8.0, 0.0])),
+            (prop!("align"), Value::Str("center".to_owned())),
+            (prop!("justify"), Value::Str("center".to_owned())),
+         ],
+         vec![icon(ICON_SETTINGS, 26.0, Color::Text.argb())],
+      ),
+      "Advanced",
+      Press::OpenAdvanced,
+   )
 }
