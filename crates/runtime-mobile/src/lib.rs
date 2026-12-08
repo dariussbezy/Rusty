@@ -5,6 +5,7 @@
 #![cfg(any(target_os = "android", target_os = "ios"))]
 
 mod bridge;
+mod capture;
 mod debug;
 mod discord;
 #[cfg(target_os = "android")] mod discord_update;

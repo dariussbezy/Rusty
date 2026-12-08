@@ -175,6 +175,10 @@ enum Press {
    CopyId(usize),
    EnterRecovery,
    ReloadAll,
+   /// Records Discord's own toasts, dialogs and sheets (`crate::capture`).
+   ToggleCapture,
+   CopyCaptures,
+   ClearCaptures,
    Toggle(usize),
    Reload(usize),
    /// A plugin's switch or button, by its index in [`PluginInfo::settings`].

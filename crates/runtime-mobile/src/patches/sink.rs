@@ -228,6 +228,7 @@ impl Patches {
    /// Mirrors `ops` and splices plugin nodes in. `None` leaves the batch as
    /// it was.
    fn rewrite(&mut self, ops: Vec<Op>, restored: bool) -> Option<Vec<Op>> {
+      crate::capture::record(&ops);
       let mut mine = Vec::new();
       let mut touched = HashSet::new();
       let mut patch_ops: HashMap<i32, (Props, Vec<String>)> = HashMap::new();

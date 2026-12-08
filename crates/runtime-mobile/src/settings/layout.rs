@@ -688,6 +688,24 @@ pub fn main_sections() -> Vec<Tree> {
          Some(switch(phoenix_runtime::staff_enabled(), Press::ToggleStaff)),
          Some(Press::ToggleStaff),
       ),
+      table_row(
+         Some(ICON_CONSOLE),
+         "Capture Discord dialogs",
+         Some(
+            "While on, records the toasts, dialogs and sheets Discord shows, so Rusty can \
+             copy their native look.",
+         ),
+         Some(switch(crate::capture::enabled(), Press::ToggleCapture)),
+         Some(Press::ToggleCapture),
+      ),
+      table_row(
+         Some(ICON_PAPER),
+         "Copy captures",
+         Some(&*format!("{} recorded", crate::capture::count())),
+         None,
+         Some(Press::CopyCaptures),
+      ),
+      table_row(Some(ICON_TRASH), "Clear captures", None, None, Some(Press::ClearCaptures)),
    ]));
    sections
 }
@@ -831,6 +849,8 @@ pub fn browse_sections(plugins: &[PluginInfo], filters: &Filters, search: &str) 
    }
    let mut shown = listings()
       .into_iter()
+      // Browse only installs: installed plugins live on the Plugins page.
+      .filter(|(plugin, ..)| !plugins.iter().any(|other| other.name == plugin.name))
       .filter(|(plugin, listing, _)| {
          let hidden = matches!(listing, Listing::Repo(repo, _)
             if repos::list().get(*repo).is_some_and(|repo| filters.hidden_repos.contains(&repo.url)));
@@ -904,7 +924,7 @@ pub fn browse_sections(plugins: &[PluginInfo], filters: &Filters, search: &str) 
    }
    if cards.is_empty() {
       cards.push(centered_text(
-         "No plugins match your search and filters.",
+         "Every plugin is installed, or none match your search and filters.",
          16.0,
          500,
          Color::Muted.argb(),

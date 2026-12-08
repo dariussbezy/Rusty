@@ -227,6 +227,22 @@ fn press(pressed: Press) {
             Err(err) => toast(&format!("Couldn't enter Recovery Mode: {err}")),
          }
       },
+      Press::ToggleCapture => crate::capture::set_enabled(!crate::capture::enabled()),
+      Press::CopyCaptures => {
+         let captures = crate::capture::read();
+         if captures.is_empty() {
+            toast("Nothing captured yet");
+         } else {
+            match crate::picker::copy(&captures) {
+               Ok(()) => toast("Copied the captures"),
+               Err(err) => toast(&format!("Couldn't copy: {err}")),
+            }
+         }
+      },
+      Press::ClearCaptures => {
+         crate::capture::clear();
+         toast("Cleared the captures");
+      },
       Press::CheckUpdates => check_updates(),
       Press::ApplyUpdate => {
          phoenix_runtime::update::apply();

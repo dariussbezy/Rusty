@@ -259,13 +259,15 @@ impl Settings {
             | Press::Measure
             | Press::CheckUpdates
             | Press::CopyId(_)
-            | Press::EnterRecovery,
+            | Press::EnterRecovery
+            | Press::CopyCaptures,
          ) => Vec::new(),
          Job::Refresh
          | Job::Press(
             Press::SaveCode(_)
             | Press::Reload(_)
             | Press::ReloadAll
+            | Press::ClearCaptures
             | Press::ApplyUpdate
             | Press::RefreshRepos
             | Press::AddRepo
@@ -344,7 +346,8 @@ impl Settings {
             | Press::ToggleChannel
             | Press::ToggleRepo(_)
             | Press::ToggleHeld(_)
-            | Press::ToggleAutoUpdate),
+            | Press::ToggleAutoUpdate
+            | Press::ToggleCapture),
          ) => self.rerender_all(Some(press)),
          Job::Press(Press::Back) => {
             self.overlay = None;
