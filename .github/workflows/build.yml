@@ -129,10 +129,12 @@ jobs:
           echo '[]' > site/plugins-index.json
           cp web/discord.json site/discord.json
           cat site/version.json
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      # Tagged with the loader version, which every commit makes unique.
       - env:
           GH_TOKEN: ${{ github.token }}
         run: >-
-          gh release create "build-${{ github.run_number }}" site/*
+          gh release create "v$VERSION" site/*
           --repo "${{ github.repository }}" --target "${{ github.sha }}"
-          --latest --title "Rusty build ${{ github.run_number }}"
+          --latest --title "Rusty $VERSION"
           --notes "iOS and Android loaders, the APK patcher and update files for ${{ github.sha }}"
