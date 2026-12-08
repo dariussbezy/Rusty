@@ -8,6 +8,7 @@ use std::{
    path::PathBuf,
    sync::atomic::{
       AtomicBool,
+      AtomicU32,
       Ordering,
    },
 };
