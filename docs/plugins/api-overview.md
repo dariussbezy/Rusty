@@ -9,6 +9,7 @@ The full reference is the source: `crates/runtime/phoenix.d.ts` for script plugi
 | `phoenix.log` | `debug`/`info`/`warn`/`error` lines in **Rusty > Console**. | - |
 | `phoenix.storage` | Per-plugin JSON storage: `get`, `set`, `delete`, `keys`. Written to disk on every change. | - |
 | `phoenix.settings.define(schema)` | The plugin's settings page. Types: `switch`, `text`, `secret`, `select`, `multiselect`, `number`, `button`, `notice`. See [Settings](settings.md). | - |
+| `phoenix.themePacks` | Color themes and icon packs for the Themes screen. See [Theme plugins](themes.md). | - |
 | `phoenix.onUnload(fn)` | Runs when the plugin is turned off, reloaded or removed. | - |
 | `phoenix.sleep(ms)` | Waits, at most an hour. QuickJS has no `setTimeout`. | - |
 | `phoenix.platform` | `android`, `ios`, `windows`, `linux` or `macos`. | - |

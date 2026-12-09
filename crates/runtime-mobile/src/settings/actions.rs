@@ -292,8 +292,18 @@ fn press(pressed: Press) {
          }
       },
       Press::ToggleCapture => crate::capture::set_enabled(!crate::capture::enabled()),
+      Press::PickPluginIcons(index) => {
+         let key = crate::theming::plugin_icon_packs()
+            .into_iter()
+            .nth(usize::from(index))
+            .map(|(key, _)| key);
+         if key.is_some() && crate::theming::plugin_pack() != key {
+            crate::theming::set_plugin_pack(key);
+            ask_reload(ReloadFor::Icons);
+         }
+      },
       Press::PickColors(index) => {
-         if let Some(theme) = crate::theming::COLOR_THEMES.get(index) {
+         if let Some(theme) = crate::theming::all_colors().get(index).copied() {
             let changed = crate::theming::colors().id != theme.id;
             crate::theming::set_colors(theme.id);
             if changed {
@@ -302,7 +312,7 @@ fn press(pressed: Press) {
          }
       },
       Press::PickIconPack(index) => {
-         let changed = crate::theming::icon_pack() != index;
+         let changed = crate::theming::icon_pack() != index || crate::theming::plugin_pack().is_some();
          crate::theming::set_icon_pack(index);
          if changed {
             ask_reload(ReloadFor::Icons);
@@ -376,6 +386,7 @@ fn press(pressed: Press) {
       | Press::OpenThemes
       | Press::OpenThemeColors
       | Press::OpenThemeIcons
+      | Press::OpenThemePlugins
       | Press::OpenThemeFonts
       | Press::OpenPlugins
       | Press::OpenConsole

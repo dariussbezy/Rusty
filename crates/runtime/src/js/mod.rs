@@ -593,6 +593,7 @@ impl Engine {
             .retain(|_, (plugin, _)| plugin != name);
          discord::forget_request_hooks(name);
          crate::native::unload(name);
+         crate::plugin_themes::unregister(name);
          registry
             .response_hooks
             .borrow_mut()
@@ -1007,6 +1008,7 @@ fn api<'js>(
    api.set("log", log_object(ctx, plugin)?)?;
    api.set("storage", storage(ctx, plugin)?)?;
    api.set("settings", settings_object(ctx, plugin)?)?;
+   api.set("themePacks", theme_packs(ctx, plugin)?)?;
    let name = plugin.to_owned();
    api.set(
       "onUnload",
@@ -1271,4 +1273,29 @@ mod tests {
          Some(PluginState::Off)
       ));
    }
+}
+
+/// `phoenix.themePacks`: the color themes and icon packs a theme plugin adds
+/// to the Themes screen (`crate::plugin_themes`).
+fn theme_packs<'js>(ctx: &Ctx<'js>, plugin: &str) -> rquickjs::Result<Object<'js>> {
+   let packs = Object::new(ctx.clone())?;
+   let owner = plugin.to_owned();
+   packs.set(
+      "register",
+      Function::new(ctx.clone(), move |ctx: Ctx<'js>, spec: Value<'js>| {
+         let json = ctx
+            .json_stringify(spec)?
+            .map(|text| text.to_string())
+            .transpose()?
+            .unwrap_or_default();
+         crate::plugin_themes::register(&owner, &json)
+            .map_err(|err| Exception::throw_message(&ctx, &err))
+      })?,
+   )?;
+   let owner = plugin.to_owned();
+   packs.set(
+      "clear",
+      Function::new(ctx.clone(), move || crate::plugin_themes::unregister(&owner))?,
+   )?;
+   Ok(packs)
 }

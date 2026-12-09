@@ -765,6 +765,8 @@ pub fn plugins_sections(plugins: &[PluginInfo], filters: &Filters, search: &str)
    let mut shown = plugins
       .iter()
       .enumerate()
+      // Theme plugins live under Manage theme plugins, as on Valenced.
+      .filter(|(_, plugin)| !phoenix_runtime::plugin_themes::is_theme_plugin(&plugin.name))
       .filter(|(_, plugin)| {
          let picked = &filters.plugins;
          let passes = picked.is_empty()
@@ -2140,7 +2142,15 @@ fn card_pair(left: Tree, right: Tree) -> Tree {
 pub fn themes_sections() -> Vec<Tree> {
    let colors = crate::theming::colors();
    let pack = crate::theming::icon_pack()
-      .and_then(|index| crate::theming::icon_packs().into_iter().nth(index));
+      .and_then(|index| crate::theming::icon_packs().into_iter().nth(index))
+      .map(|pack| pack.name)
+      .or_else(|| {
+         let key = crate::theming::plugin_pack()?;
+         crate::theming::plugin_icon_packs()
+            .into_iter()
+            .find(|(known, _)| *known == key)
+            .map(|(_, pack)| pack.name)
+      });
    let colors_card = theme_card(
       if colors.id == "discord" { ICON_DISCORD } else { ICON_PALETTE },
       "Colors",
@@ -2163,7 +2173,7 @@ pub fn themes_sections() -> Vec<Tree> {
    let icons_card = theme_card(
       if pack.is_some() { ICON_PALETTE } else { ICON_DISCORD },
       "Icons",
-      pack.as_ref().map_or("Discord", |pack| pack.name.as_str()),
+      pack.as_deref().unwrap_or("Discord"),
       Some(inline(6.0, vec![
          icon("res://ic_mana_home", 18.0, Color::Text.argb()),
          icon("res://ic_mana_chat", 18.0, Color::Text.argb()),
@@ -2199,6 +2209,13 @@ pub fn themes_sections() -> Vec<Tree> {
          Color::Muted.argb(),
       ),
       button("Reset", Some(ICON_RELOAD), Variant::Secondary, true, Press::ResetThemes),
+      section("", vec![table_row(
+         Some(ICON_PLUGIN),
+         "Manage theme plugins",
+         Some("Plugins that add color themes and icon packs"),
+         Some(icon(ICON_CHEVRON, 20.0, Color::Muted.argb())),
+         Some(Press::OpenThemePlugins),
+      )]),
    ];
    sections.push(section("", vec![if disabled {
       table_row(
@@ -2219,10 +2236,32 @@ pub fn themes_sections() -> Vec<Tree> {
    sections
 }
 
+/// Valenced's Manage theme plugins: the plugins that add themes, each
+/// turned on and off here, and + to browse for more.
+pub fn theme_plugins_sections(plugins: &[PluginInfo]) -> Vec<Tree> {
+   let cards = plugins
+      .iter()
+      .enumerate()
+      .filter(|(_, plugin)| phoenix_runtime::plugin_themes::is_theme_plugin(&plugin.name))
+      .map(|(index, plugin)| installed_card(index, plugin))
+      .collect::<Vec<_>>();
+   let list = if cards.is_empty() {
+      vec![centered_text(
+         "No theme plugins installed. A theme plugin adds color themes and icon packs to           Themes. Tap + to browse plugins.",
+         16.0,
+         500,
+         Color::Muted.argb(),
+      )]
+   } else {
+      cards
+   };
+   vec![card_list("", list), spacer_block(72.0)]
+}
+
 pub fn theme_colors_sections() -> Vec<Tree> {
    let current = crate::theming::colors().id;
-   let cards = crate::theming::COLOR_THEMES
-      .iter()
+   let cards = crate::theming::all_colors()
+      .into_iter()
       .enumerate()
       .map(|(index, theme)| {
          let card = surface(
@@ -2246,13 +2285,26 @@ pub fn theme_colors_sections() -> Vec<Tree> {
 
 pub fn theme_icons_sections(draft: &str) -> Vec<Tree> {
    let current = crate::theming::icon_pack();
+   let plugin_pack = crate::theming::plugin_pack();
    let mut rows = vec![table_row(
       Some(ICON_DISCORD),
       "Discord",
       Some("Discord's own icons."),
-      Some(radio(current.is_none())),
+      Some(radio(current.is_none() && plugin_pack.is_none())),
       Some(Press::PickIconPack(None)),
    )];
+   for (index, (key, pack)) in crate::theming::plugin_icon_packs().into_iter().enumerate() {
+      let Ok(index) = u16::try_from(index) else {
+         break;
+      };
+      rows.push(table_row(
+         Some(ICON_PLUGIN),
+         &pack.name,
+         Some(&*format!("{} icons, from a theme plugin", pack.icons.len())),
+         Some(radio(plugin_pack.as_deref() == Some(key.as_str()))),
+         Some(Press::PickPluginIcons(index)),
+      ));
+   }
    for (index, pack) in crate::theming::icon_packs().iter().enumerate() {
       let trailing = inline(10.0, vec![
          icon_button(

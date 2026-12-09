@@ -1017,6 +1017,37 @@ declare namespace Phoenix {
     -readonly [K in keyof S as S[K] extends { type: "select" } ? K : never]: SettingValue<S[K]>;
   };
 
+  interface ThemePacks {
+    /// Replaces what this plugin registered before. Throws on an invalid id, range or image link.
+    register(packs: { colors?: ColorThemeSpec[]; iconPacks?: IconPackSpec[] }): void;
+    /// Takes this plugin's themes away until it registers again.
+    clear(): void;
+  }
+
+  interface ColorThemeSpec {
+    /// Letters, digits, `-` and `_`.
+    id: string;
+    name: string;
+    description?: string;
+    /// Hue in degrees (0 to 360) and saturation (0 to 1) Discord's grays move toward. Leave both
+    /// out to keep the grays.
+    hue?: number;
+    saturation?: number;
+    /// How dark surfaces become, from 0.2 to 1 (unchanged).
+    darken?: number;
+    /// ARGB in place of blurple, like `0xff5b8def`.
+    accent?: number;
+    /// Accent, darkest, dark, text and link, for the preview dots.
+    dots?: [number, number, number, number, number];
+  }
+
+  interface IconPackSpec {
+    id: string;
+    name: string;
+    /// Discord's icon names (`ic_mana_home`) to `https://` images.
+    icons: Record<string, string>;
+  }
+
   interface Settings {
     /// Shows the settings on the plugin's page in Settings. Each property of the result reads
     /// the user's current choice, so read it when needed instead of caching it. Text and number
@@ -1046,6 +1077,10 @@ declare namespace Phoenix {
     readonly log: Log;
     readonly storage: Storage;
     readonly settings: Settings;
+    /// Color themes and icon packs this plugin adds to the Themes screen on mobile, like a Valenced
+    /// theme plugin. A plugin that registers any becomes a theme plugin: it moves from the Plugins
+    /// page to Manage theme plugins. Its themes go away when it stops.
+    readonly themePacks: ThemePacks;
     /// Read-only SQL over Phoenix's own cache (`files/store/<account>/cache.sqlite`), at most
     /// 10000 rows. Arguments bind to `?` as text. Present with `gateway`.
     readonly stores: Stores;

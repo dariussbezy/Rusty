@@ -123,12 +123,93 @@ struct Config {
    /// Android's UI font: 0 Discord's, 1 the system's, 2 the imported one.
    #[serde(default)]
    font:      u8,
+   /// A theme plugin's icon pack, as `<plugin>/<id>`, in place of `icon_pack`.
+   #[serde(default)]
+   plugin_pack: Option<String>,
+}
+
+/// The id a theme plugin's color theme or icon pack is picked by.
+#[must_use]
+pub fn plugin_key(plugin: &str, id: &str) -> String {
+   format!("{plugin}/{id}")
+}
+
+/// A theme plugin's color theme, kept for the rest of the run so it can be
+/// handed out like the built-in ones. Each distinct theme is kept once.
+fn leaked(plugin: &str, spec: &phoenix_runtime::plugin_themes::ColorSpec) -> &'static ColorTheme {
+   static KEPT: Mutex<Vec<(String, &'static ColorTheme)>> = Mutex::new(Vec::new());
+   let key = format!("{plugin}/{spec:?}");
+   let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+   if let Some((_, theme)) = kept.iter().find(|(known, _)| *known == key) {
+      return theme;
+   }
+   let text = |value: String| -> &'static str { Box::leak(value.into_boxed_str()) };
+   let accent = spec.accent.unwrap_or(0xFF58_65F2);
+   let theme: &'static ColorTheme = Box::leak(Box::new(ColorTheme {
+      id:          text(plugin_key(plugin, &spec.id)),
+      name:        text(spec.name.clone()),
+      description: text(spec.description.clone()),
+      tint:        spec.hue.map(|hue| (hue, spec.saturation.unwrap_or(0.3))),
+      darken:      spec.darken,
+      accent:      spec.accent,
+      dots:        spec
+         .dots
+         .unwrap_or([accent, 0xFF1E_1F22, 0xFF2B_2D31, 0xFFFF_FFFF, accent]),
+   }));
+   kept.push((key, theme));
+   theme
+}
+
+/// Every color theme to pick from: the built-in ones, then the running theme
+/// plugins'.
+#[must_use]
+pub fn all_colors() -> Vec<&'static ColorTheme> {
+   let mut all = COLOR_THEMES.iter().collect::<Vec<_>>();
+   for provided in phoenix_runtime::plugin_themes::provided() {
+      for spec in &provided.colors {
+         all.push(leaked(&provided.plugin, spec));
+      }
+   }
+   all
+}
+
+/// The running theme plugins' icon packs, with the key each is picked by.
+#[must_use]
+pub fn plugin_icon_packs() -> Vec<(String, phoenix_runtime::plugin_themes::IconPackSpec)> {
+   phoenix_runtime::plugin_themes::provided()
+      .into_iter()
+      .flat_map(|provided| {
+         provided
+            .icon_packs
+            .into_iter()
+            .map(move |pack| (plugin_key(&provided.plugin, &pack.id), pack))
+      })
+      .collect()
+}
+
+/// The theme plugin icon pack picked, by key.
+#[must_use]
+pub fn plugin_pack() -> Option<String> {
+   with_config(|config| config.plugin_pack.clone())
+}
+
+/// Picks a theme plugin's icon pack, which takes the place of any pack the
+/// user added.
+pub fn set_plugin_pack(key: Option<String>) {
+   with_config(|config| {
+      if key.is_some() {
+         config.icon_pack = None;
+      }
+      config.plugin_pack = key;
+   });
+   changed();
 }
 
 static CONFIG: Mutex<Option<Config>> = Mutex::new(None);
 /// Whether batches need recoloring, read on every batch without a lock.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
-static CACHE: Mutex<Option<HashMap<u32, u32>>> = Mutex::new(None);
+/// Recolors by theme id, so a theme plugin registering late starts afresh.
+static CACHE: Mutex<Option<(&'static str, HashMap<u32, u32>)>> = Mutex::new(None);
 
 fn path() -> Option<PathBuf> {
    phoenix_runtime::state().map(|state| state.home.join(FILE))
@@ -155,7 +236,8 @@ fn changed() {
       }
       let colors = !config.colors.is_empty() && config.colors != "discord";
       ACTIVE.store(
-         !config.disabled && (colors || config.icon_pack.is_some()),
+         !config.disabled
+            && (colors || config.icon_pack.is_some() || config.plugin_pack.is_some()),
          Ordering::Release,
       );
    });
@@ -215,12 +297,28 @@ pub fn active() -> bool {
 
 #[must_use]
 pub fn colors() -> &'static ColorTheme {
-   with_config(|config| {
-      COLOR_THEMES
-         .iter()
-         .find(|theme| theme.id == config.colors)
-         .unwrap_or(&COLOR_THEMES[0])
-   })
+   let id = with_config(|config| config.colors.clone());
+   if let Some(theme) = COLOR_THEMES.iter().find(|theme| theme.id == id) {
+      return theme;
+   }
+   // A theme plugin's, while it runs; Discord's once it stops. Looked up
+   // again only when the pick or the theme plugins change, since this runs
+   // for every batch.
+   static LAST: Mutex<Option<(u64, String, &'static ColorTheme)>> = Mutex::new(None);
+   let generation = phoenix_runtime::plugin_themes::generation();
+   let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+   if let Some((known, known_id, theme)) = last.as_ref()
+      && *known == generation
+      && *known_id == id
+   {
+      return theme;
+   }
+   let theme = all_colors()
+      .into_iter()
+      .find(|theme| theme.id == id)
+      .unwrap_or(&COLOR_THEMES[0]);
+   *last = Some((generation, id, theme));
+   theme
 }
 
 pub fn set_colors(id: &str) {
@@ -243,6 +341,7 @@ pub fn reset() {
    with_config(|config| {
       config.colors = String::new();
       config.icon_pack = None;
+      config.plugin_pack = None;
    });
    changed();
 }
@@ -258,7 +357,10 @@ pub fn icon_pack() -> Option<usize> {
 }
 
 pub fn set_icon_pack(index: Option<usize>) {
-   with_config(|config| config.icon_pack = index);
+   with_config(|config| {
+      config.icon_pack = index;
+      config.plugin_pack = None;
+   });
    changed();
 }
 
@@ -548,14 +650,29 @@ pub fn apply(ops: &mut [Op]) -> bool {
       return false;
    }
    let theme = colors();
-   let pack = with_config(|config| {
-      config
-         .icon_pack
-         .and_then(|index| config.packs.get(index))
-         .map(|pack| pack.icons.clone())
+   let (pack, plugin_pack) = with_config(|config| {
+      (
+         config
+            .icon_pack
+            .and_then(|index| config.packs.get(index))
+            .map(|pack| pack.icons.clone()),
+         config.plugin_pack.clone(),
+      )
+   });
+   let pack = pack.or_else(|| {
+      let key = plugin_pack?;
+      plugin_icon_packs()
+         .into_iter()
+         .find(|(known, _)| *known == key)
+         .map(|(_, pack)| pack.icons)
    });
    let mut guard = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-   let cache = guard.get_or_insert_with(HashMap::new);
+   if guard.as_ref().is_none_or(|(id, _)| *id != theme.id) {
+      *guard = Some((theme.id, HashMap::new()));
+   }
+   let Some((_, cache)) = guard.as_mut() else {
+      return false;
+   };
    let mut changed = false;
    for op in ops {
       let (Op::Create { props, .. } | Op::Update { props, .. }) = op else {

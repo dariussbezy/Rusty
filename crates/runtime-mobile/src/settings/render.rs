@@ -358,6 +358,7 @@ impl Settings {
             | Press::ClearCaptures
             | Press::PickColors(_)
             | Press::PickIconPack(_)
+            | Press::PickPluginIcons(_)
             | Press::RemoveIconPack(_)
             | Press::AddIconPack
             | Press::PickFont(_)
@@ -443,6 +444,7 @@ impl Settings {
          Job::Press(Press::OpenThemeColors) => self.open_fresh(PageKind::ThemeColors),
          Job::Press(Press::OpenThemeIcons) => self.open_fresh(PageKind::ThemeIcons),
          Job::Press(Press::OpenThemeFonts) => self.open_fresh(PageKind::ThemeFonts),
+         Job::Press(Press::OpenThemePlugins) => self.open_fresh(PageKind::ThemePlugins),
          Job::Press(Press::OpenAdvanced) => {
             self.install_status = None;
             self.open_fresh(PageKind::Advanced)
@@ -533,6 +535,9 @@ impl Settings {
             ("Icons".to_owned(), theme_icons_sections(self.draft(Field::IconPack)))
          },
          PageKind::ThemeFonts => ("Fonts".to_owned(), theme_fonts_sections()),
+         PageKind::ThemePlugins => {
+            ("Theme plugins".to_owned(), layout::theme_plugins_sections(&self.plugins))
+         },
          PageKind::Plugins => {
             (
                "Plugins".to_owned(),
@@ -876,8 +881,10 @@ impl Settings {
       if let Some(content) = page.find(PAGE_CONTENT) {
          content.kids = sections;
       }
-      if kind == PageKind::Plugins {
-         if let Some(header) = page.find(PAGE_HEADER) {
+      if kind == PageKind::Plugins || kind == PageKind::ThemePlugins {
+         if kind == PageKind::Plugins
+            && let Some(header) = page.find(PAGE_HEADER)
+         {
             header.kids.push(header_gear());
          }
          // `page > frame > [header, divider, scroll, bar]`: the button floats

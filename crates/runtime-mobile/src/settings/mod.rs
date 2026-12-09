@@ -223,6 +223,10 @@ enum Press {
    OpenThemes,
    OpenThemeColors,
    OpenThemeIcons,
+   OpenThemePlugins,
+   /// Picks a theme plugin's icon pack, by its place in
+   /// `theming::plugin_icon_packs`.
+   PickPluginIcons(u16),
    OpenThemeFonts,
    /// A color theme, by its index in `crate::theming::COLOR_THEMES`.
    PickColors(usize),
@@ -274,6 +278,9 @@ enum PageKind {
    ThemeColors,
    ThemeIcons,
    ThemeFonts,
+   /// Valenced's Manage theme plugins: the plugins that add themes, which
+   /// the Plugins page leaves out.
+   ThemePlugins,
    Plugins,
    Advanced,
    Console,

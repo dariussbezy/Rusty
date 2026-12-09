@@ -14,6 +14,7 @@ Both install the same ways: from a repository on Browse, from a link, or from a 
 - [Getting started](getting-started.md): the first script plugin and the first component plugin, start to finish.
 - [API overview](api-overview.md): what each part of `phoenix` and each WIT interface does, and which permission or grant it needs.
 - [Settings](settings.md): settings pages, storage and cleanup.
+- [Theme plugins](themes.md): color themes and icon packs for the Themes screen.
 - [Repositories](repositories.md): publishing plugins, Rusty's index format and Valenced's, authors and versions.
 - [Safety](safety.md): what Rusty refuses, what its plugin scanner flags, and the rules every plugin follows.
 - [Porting with AI](porting-with-ai.md): a guide for AI assistants (and people) porting Valenced plugins to Rusty.
