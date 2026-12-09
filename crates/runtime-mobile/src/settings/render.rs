@@ -347,7 +347,8 @@ impl Settings {
             | Press::CopyId(_)
             | Press::EnterRecovery
             | Press::CopyCaptures
-            | Press::EmojiPacks,
+            | Press::EmojiPacks
+            | Press::OpenAuthor(..),
          ) => Vec::new(),
          Job::Refresh
          | Job::Press(

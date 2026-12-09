@@ -418,6 +418,17 @@ pub struct Listed {
    /// Where that repository serves it.
    #[serde(skip)]
    pub download:    Option<crate::repos::Download>,
+   /// Its author and contributors, as Valenced's contributor format names
+   /// them.
+   #[serde(skip)]
+   pub authors:     Vec<crate::repos::Person>,
+   /// The version `download` serves, when the index says.
+   #[serde(skip)]
+   pub version:     Option<String>,
+   /// Every version the repository serves, newest first, for installing an
+   /// older one.
+   #[serde(skip)]
+   pub versions:    Vec<(String, crate::repos::Download)>,
 }
 
 /// How the site ships a plugin.
@@ -620,6 +631,26 @@ pub fn install_item(item: &Listed) -> Result<crate::installer::Installed, crate:
       (Some(repo), Some(download)) => crate::repos::install(repo, &item.name, download),
       _ => install_listed(&item.name),
    }
+}
+
+/// Installs `version` of `item`, as Valenced installs an exact version: an
+/// older one stays held there, the current one updates again.
+pub fn install_version(
+   item: &Listed,
+   version: &str,
+) -> Result<crate::installer::Installed, crate::Error> {
+   let (Some(repo), Some((_, download))) = (
+      &item.repo,
+      item.versions.iter().find(|(listed, _)| listed == version),
+   ) else {
+      return install_item(item);
+   };
+   let installed = crate::repos::install(repo, &item.name, download)?;
+   let current = item.version.as_deref() == Some(version);
+   if let Err(err) = crate::repos::set_held(&installed.name, !current) {
+      log::warn!("{}: {err}", installed.name);
+   }
+   Ok(installed)
 }
 
 /// Whether a plugin that needs loader `min_sunbird` is held back on this one.

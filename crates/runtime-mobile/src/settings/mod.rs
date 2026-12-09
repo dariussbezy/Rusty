@@ -92,6 +92,14 @@ enum Listing {
    Repo(usize, usize),
 }
 
+/// Whose authors a sheet lists: a Browse listing's, or an installed plugin's
+/// by index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AuthorsOf {
+   Listing(Listing),
+   Plugin(usize),
+}
+
 /// The Plugins page's filters, like Valenced's Filter & Sort sheet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PluginFilter {
@@ -134,6 +142,11 @@ enum Overlay {
    Updates,
    /// Asks to reload Discord for a change that applies everywhere only then.
    ConfirmReload(ReloadFor),
+   /// Valenced's contributor sheet: each person's Discord profiles and links.
+   Authors(AuthorsOf),
+   /// Installs one version of a listing, by its place in
+   /// [`phoenix_runtime::update::Listed::versions`].
+   ConfirmVersion(Listing, u16),
 }
 
 /// What a reload would apply, for the dialog's text.
@@ -150,6 +163,9 @@ pub enum ReloadFor {
 /// last render, which every install follows with a fresh one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Press {
+   /// Opens a person's contact on an authors sheet: their Discord profiles
+   /// first, then their links.
+   OpenAuthor(AuthorsOf, u8, u8),
    /// The Rusty page, Valenced's main page.
    OpenMain,
    OpenPlugins,

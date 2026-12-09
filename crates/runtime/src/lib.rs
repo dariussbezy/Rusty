@@ -930,6 +930,22 @@ pub fn install_file(file: &str, bytes: Vec<u8>) -> Result<installer::Installed, 
    add(name, bytes, file, None)
 }
 
+/// The plugin a download carries: a Valenced-style `.zip` artifact gives the
+/// script its manifest names, anything else is the plugin itself.
+pub(crate) fn payload(name: &str, bytes: Vec<u8>) -> Result<Vec<u8>, Error> {
+   if !zipped::is_zip(&bytes) {
+      return Ok(bytes);
+   }
+   zipped::unpack(&bytes)
+      .map(|unpacked| unpacked.script)
+      .map_err(|error| {
+         Error::PluginZip {
+            name: name.to_owned(),
+            error,
+         }
+      })
+}
+
 /// Saves `bytes` from `origin` as plugin `name`, a wasm component by its magic
 /// bytes or else JS source, and records `repo` as where its updates come from.
 fn add(
@@ -939,6 +955,7 @@ fn add(
    repo: Option<&str>,
 ) -> Result<installer::Installed, Error> {
    native::forget(&name);
+   let bytes = payload(&name, bytes)?;
    let previous = plugins().into_iter().find(|plugin| plugin.name == name);
    if bytes.starts_with(WASM_MAGIC) {
       {

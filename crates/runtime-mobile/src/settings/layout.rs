@@ -9,6 +9,7 @@ use phoenix_runtime::{
    repos::{
       self,
       Fetch,
+      Person,
    },
    update::{
       self,
@@ -25,6 +26,7 @@ use phoenix_ui_mobile::{
 use phoenix_wire::Value;
 
 use crate::settings::{
+   AuthorsOf,
    Field,
    FilterPage,
    Filters,
@@ -1580,7 +1582,11 @@ fn plugin_options_sheet(index: usize, plugin: &PluginInfo) -> Tree {
    top.extend(info_trailing);
    let mut info = Vec::new();
    if let Some(byline) = &byline {
-      info.push(text_fill(byline, 16.0, 500, Color::Muted.argb()));
+      let mut line = text_fill(byline, 16.0, 500, Color::Muted.argb());
+      if plugin.header.author.is_some() {
+         line = pressable(line, "Authors", Press::Show(Overlay::Authors(AuthorsOf::Plugin(index))));
+      }
+      info.push(line);
    }
    if let Some(description) = &plugin.header.description {
       info.push(text_fill(description, 16.0, 500, Color::Text.argb()));
@@ -1749,6 +1755,13 @@ fn listing_sheet(listing: Listing) -> Option<Tree> {
       icon(ICON_GLOBE, 14.0, Color::Muted.argb()),
       grow(label(&repo, 14.0, 500, Color::Muted.argb())),
    ])];
+   if !plugin.authors.is_empty() {
+      info.push(pressable(
+         text_fill(&format!("by {}", byline_names(&plugin.authors)), 14.0, 500, Color::Muted.argb()),
+         "Authors",
+         Press::Show(Overlay::Authors(AuthorsOf::Listing(listing))),
+      ));
+   }
    let description = listing_description(&plugin);
    if !description.is_empty() {
       info.push(text_fill(&description, 16.0, 500, Color::Text.argb()));
@@ -1760,6 +1773,23 @@ fn listing_sheet(listing: Listing) -> Option<Tree> {
       ]),
       padded(column(4.0, info), [28.0, 0.0, 0.0, 0.0]),
    ]);
+   // Valenced's version picker: any version the repository still serves.
+   let versions = plugin
+      .versions
+      .iter()
+      .enumerate()
+      .filter_map(|(at, (version, _))| {
+         let at = u16::try_from(at).ok()?;
+         let current = plugin.version.as_deref() == Some(version.as_str());
+         Some(table_row(
+            Some(ICON_TAG),
+            version,
+            current.then_some("Latest"),
+            None,
+            Some(Press::Show(Overlay::ConfirmVersion(listing, at))),
+         ))
+      })
+      .collect::<Vec<_>>();
    let format = match plugin.format {
       update::Format::Js => "JavaScript",
       update::Format::Wasm => "WebAssembly",
@@ -1772,7 +1802,10 @@ fn listing_sheet(listing: Listing) -> Option<Tree> {
    if let Some(warning) = &plugin.warning {
       details.push(table_row(Some(ICON_ERROR), "Warning", Some(&**warning), None, None));
    }
-   Some(sheet(vec![
+   if let Some(version) = &plugin.version {
+      details.push(table_row(Some(ICON_TAG), "Version", Some(&**version), None, None));
+   }
+   let mut kids = vec![
       padded(info_block, [0.0, 8.0, 0.0, 0.0]),
       button(
          "Install",
@@ -1782,7 +1815,87 @@ fn listing_sheet(listing: Listing) -> Option<Tree> {
          Press::Confirm(Overlay::ConfirmInstall(listing)),
       ),
       section("Details", details),
-   ]))
+   ];
+   if versions.len() > 1 {
+      kids.push(section("Versions", versions));
+   }
+   Some(sheet(kids))
+}
+
+/// As many names as read well, like Valenced's author button: `You, Someone
+/// Else, 2 contributors`.
+fn byline_names(people: &[Person]) -> String {
+   const SHOWN: usize = 2;
+   let mut names = people
+      .iter()
+      .take(SHOWN)
+      .map(|person| person.name.clone())
+      .collect::<Vec<_>>();
+   let more = people.len().saturating_sub(SHOWN);
+   if more > 0 {
+      names.push(format!("{more} contributor{}", if more == 1 { "" } else { "s" }));
+   }
+   names.join(", ")
+}
+
+/// The people `of` names: a listing's author and contributors, or an
+/// installed plugin's author.
+pub fn people_of(of: AuthorsOf, plugins: &[PluginInfo]) -> Vec<Person> {
+   match of {
+      AuthorsOf::Listing(listing) => listing_people(listing),
+      AuthorsOf::Plugin(index) => {
+         plugins
+            .get(index)
+            .and_then(|plugin| plugin.header.author.as_deref())
+            .map(|author| vec![Person::parse(author)])
+            .unwrap_or_default()
+      },
+   }
+}
+
+fn listing_people(listing: Listing) -> Vec<Person> {
+   self::listing(listing).map(|(item, _)| item.authors).unwrap_or_default()
+}
+
+/// Valenced's contributor sheet: each person with their Discord profiles
+/// and links, which open on tap.
+fn authors_sheet(of: AuthorsOf, people: &[Person]) -> Option<Tree> {
+   if people.is_empty() {
+      return None;
+   }
+   let sections = people
+      .iter()
+      .enumerate()
+      .filter_map(|(at, person)| {
+         let at = u8::try_from(at).ok()?;
+         let mut rows = Vec::new();
+         for (contact, id) in person.discord.iter().enumerate() {
+            let contact = u8::try_from(contact).ok()?;
+            rows.push(table_row(
+               Some(ICON_ID),
+               "Discord profile",
+               Some(id.as_str()),
+               None,
+               Some(Press::OpenAuthor(of, at, contact)),
+            ));
+         }
+         for (offset, (url, label_text)) in person.links.iter().enumerate() {
+            let contact = u8::try_from(person.discord.len() + offset).ok()?;
+            rows.push(table_row(
+               Some(ICON_LINK),
+               label_text.as_deref().unwrap_or(url.as_str()),
+               label_text.as_ref().map(|_| url.as_str()),
+               None,
+               Some(Press::OpenAuthor(of, at, contact)),
+            ));
+         }
+         if rows.is_empty() {
+            rows.push(table_row(Some(ICON_INFO), "No contacts listed", None, None, None));
+         }
+         Some(section(&person.name, rows))
+      })
+      .collect();
+   Some(sheet(sections))
 }
 
 /// The sheet or dialog `overlay` shows, if what it names still exists.
@@ -1831,6 +1944,26 @@ pub fn overlay(overlay: Overlay, plugins: &[PluginInfo], filters: &Filters) -> O
          let list = repos::list();
          list.get(index)
             .map(|repo| repo_options_sheet(index, &repo.label(), list.len()))
+      },
+      Overlay::Authors(of) => authors_sheet(of, &people_of(of, plugins)),
+      Overlay::ConfirmVersion(listing, at) => {
+         let (item, _) = self::listing(listing)?;
+         let (version, _) = item.versions.get(usize::from(at))?;
+         let name = display_name(&item.name);
+         let older = item.version.as_deref() != Some(version.as_str());
+         let note = if older {
+            "It stays at this version until you let it update again."
+         } else {
+            "It updates again from here on."
+         };
+         Some(alert(
+            &format!("Install {name} {version}?"),
+            vec![text_fill(note, 16.0, 500, Color::Muted.argb())],
+            vec![
+               alert_button("Install", Variant::Primary, Press::Confirm(overlay)),
+               alert_button("Cancel", Variant::Secondary, Press::CloseOverlay),
+            ],
+         ))
       },
       Overlay::ConfirmReload(reason) => {
          let what = match reason {

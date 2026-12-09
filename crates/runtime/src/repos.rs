@@ -107,6 +107,220 @@ impl Repo {
    }
 }
 
+/// A plugin's author or contributor, in Valenced's contributor format:
+/// `Name <DISCORD_ID> (https://link "Label")`, every part after the name
+/// optional and repeatable.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Person {
+   pub name:    String,
+   /// Discord user IDs, at most 5.
+   pub discord: Vec<String>,
+   /// Links with their labels, at most 5.
+   pub links:   Vec<(String, Option<String>)>,
+}
+
+impl Person {
+   /// Reads `text`. One that does not follow the format is a plain name.
+   #[must_use]
+   pub fn parse(text: &str) -> Self {
+      let text = text.trim();
+      let plain = || {
+         Self {
+            name: text.to_owned(),
+            ..Self::default()
+         }
+      };
+      let cut = text.find(['<', '(']).unwrap_or(text.len());
+      let name = text[..cut].trim();
+      if name.is_empty() {
+         return plain();
+      }
+      let mut person = Self {
+         name: name.to_owned(),
+         ..Self::default()
+      };
+      let mut rest = &text[cut..];
+      loop {
+         rest = rest.trim_start();
+         if rest.is_empty() {
+            return person;
+         }
+         if let Some(after) = rest.strip_prefix('<') {
+            let Some((id, tail)) = after.split_once('>') else {
+               return plain();
+            };
+            let id = id.trim();
+            if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) || !person.links.is_empty() {
+               return plain();
+            }
+            if person.discord.len() < 5 {
+               person.discord.push(id.to_owned());
+            }
+            rest = tail;
+         } else if let Some(after) = rest.strip_prefix('(') {
+            let Some((inside, tail)) = after.split_once(')') else {
+               return plain();
+            };
+            let inside = inside.trim();
+            let (url, label) = match inside.split_once(char::is_whitespace) {
+               Some((url, label)) => {
+                  let label = label.trim().trim_matches('"').trim();
+                  (url, (!label.is_empty()).then(|| label.to_owned()))
+               },
+               None => (inside, None),
+            };
+            if !["https://", "http://", "mailto:"]
+               .iter()
+               .any(|scheme| url.starts_with(scheme))
+            {
+               return plain();
+            }
+            if person.links.len() < 5 {
+               person.links.push((url.to_owned(), label));
+            }
+            rest = tail;
+         } else {
+            return plain();
+         }
+      }
+   }
+}
+
+/// The people an index names for a plugin: its author, then contributors.
+fn people(author: Option<&str>, contributors: &[String]) -> Vec<Person> {
+   author
+      .into_iter()
+      .chain(contributors.iter().map(String::as_str))
+      .filter(|text| !text.trim().is_empty())
+      .map(Person::parse)
+      .collect()
+}
+
+/// A plugin name safe as a file stem, from a display name like `Silent
+/// Typing`: lowercase words joined by `-`.
+fn kebab(name: &str) -> String {
+   let mut out = String::new();
+   for word in name.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| !word.is_empty()) {
+      if !out.is_empty() {
+         out.push('-');
+      }
+      out.push_str(&word.to_ascii_lowercase());
+   }
+   out
+}
+
+/// A lowercase hex SHA-256, or why `hash` is not one.
+fn checked_sha256(name: &str, hash: Option<String>) -> Result<Option<String>, String> {
+   hash.map(|hash| {
+      let hash = hash.trim().to_ascii_lowercase();
+      if hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+         Ok(hash)
+      } else {
+         Err(format!("{name}: {hash:?} is not a SHA-256"))
+      }
+   })
+   .transpose()
+}
+
+/// Orders dotted version numbers by their numbers, so `1.10.0` is above
+/// `1.9.0`; a pre-release label sorts below its release.
+fn version_order(a: &str, b: &str) -> std::cmp::Ordering {
+   let split = |version: &str| {
+      let (numbers, label) = version.split_once('-').map_or((version, None), |(n, l)| (n, Some(l.to_owned())));
+      let numbers = numbers
+         .split('.')
+         .map(|part| part.parse::<u64>().unwrap_or(0))
+         .collect::<Vec<_>>();
+      (numbers, label)
+   };
+   let (a_numbers, a_label) = split(a);
+   let (b_numbers, b_label) = split(b);
+   a_numbers.cmp(&b_numbers).then_with(|| {
+      match (a_label, b_label) {
+         (None, None) => std::cmp::Ordering::Equal,
+         (None, Some(_)) => std::cmp::Ordering::Greater,
+         (Some(_), None) => std::cmp::Ordering::Less,
+         (Some(a), Some(b)) => a.cmp(&b),
+      }
+   })
+}
+
+/// A Valenced repository's `index.json`: `{ "format": 1, "plugins": { id:
+/// { name, author, contributors, channels, versions } } }`.
+#[derive(serde::Deserialize)]
+struct ValencedIndex {
+   format:  u32,
+   plugins: BTreeMap<String, ValencedPlugin>,
+}
+
+#[derive(serde::Deserialize)]
+struct ValencedPlugin {
+   #[serde(default)]
+   name:         Option<String>,
+   #[serde(default)]
+   description:  String,
+   #[serde(default)]
+   author:       Option<String>,
+   #[serde(default)]
+   contributors: Vec<String>,
+   #[serde(default)]
+   channels:     BTreeMap<String, String>,
+   #[serde(default)]
+   versions:     BTreeMap<String, ValencedVersion>,
+}
+
+#[derive(serde::Deserialize)]
+struct ValencedVersion {
+   url:    String,
+   #[serde(default)]
+   sha256: Option<String>,
+}
+
+impl ValencedPlugin {
+   /// The plugin as the catalog lists it: the version its `latest` channel
+   /// points to, else its newest unlabeled one.
+   fn resolve(self, id: &str, index: &str) -> Result<Listed, String> {
+      let display = self.name.clone().unwrap_or_else(|| id.rsplit('.').next().unwrap_or(id).to_owned());
+      let name = kebab(&display);
+      if !plugin_name(&name) {
+         return Err(format!("{id}: {display:?} gives no plugin name"));
+      }
+      let mut versions = Vec::new();
+      for (version, entry) in self.versions {
+         let url = crate::fetch::resolve(index, entry.url.trim());
+         if !url.starts_with("https://") {
+            log::info!("plugin repo {index}: {id}@{version}: {url} is not an https:// link");
+            continue;
+         }
+         match checked_sha256(id, entry.sha256) {
+            Ok(sha256) => versions.push((version, Download { url, sha256 })),
+            Err(err) => log::info!("plugin repo {index}: {err}"),
+         }
+      }
+      versions.sort_by(|(a, _), (b, _)| version_order(b, a));
+      let current = self
+         .channels
+         .get("latest")
+         .and_then(|latest| versions.iter().find(|(version, _)| version == latest))
+         .or_else(|| versions.iter().find(|(version, _)| !version.contains('-')))
+         .or_else(|| versions.first())
+         .cloned()
+         .ok_or_else(|| format!("{id} lists no version Rusty can download"))?;
+      Ok(Listed {
+         name,
+         description: self.description,
+         warning: None,
+         platform: crate::PluginPlatform::default(),
+         format: Format::Js,
+         repo: Some(index.to_owned()),
+         download: Some(current.1),
+         authors: people(self.author.as_deref(), &self.contributors),
+         version: Some(current.0),
+         versions,
+      })
+   }
+}
+
 /// One plugin as an index lists it.
 #[derive(serde::Deserialize)]
 struct Entry {
@@ -123,6 +337,12 @@ struct Entry {
    url:         Option<String>,
    #[serde(default)]
    sha256:      Option<String>,
+   #[serde(default)]
+   author:       Option<String>,
+   #[serde(default)]
+   contributors: Vec<String>,
+   #[serde(default)]
+   version:      Option<String>,
 }
 
 impl Entry {
@@ -146,25 +366,24 @@ impl Entry {
       if !url.starts_with("https://") {
          return Err(format!("{}: {url} is not an https:// link", self.name));
       }
-      let sha256 = self
-         .sha256
-         .map(|hash| {
-            let hash = hash.trim().to_ascii_lowercase();
-            if hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-               Ok(hash)
-            } else {
-               Err(format!("{}: {hash:?} is not a SHA-256", self.name))
-            }
-         })
-         .transpose()?;
+      let sha256 = checked_sha256(&self.name, self.sha256)?;
+      let download = Download { url, sha256 };
+      let versions = self
+         .version
+         .iter()
+         .map(|version| (version.clone(), download.clone()))
+         .collect();
       Ok(Listed {
+         authors: people(self.author.as_deref(), &self.contributors),
          name: self.name,
          description: self.description,
          warning: self.warning.filter(|warning| !warning.is_empty()),
          platform: self.platform,
          format,
          repo: Some(index.to_owned()),
-         download: Some(Download { url, sha256 }),
+         download: Some(download),
+         version: self.version,
+         versions,
       })
    }
 }
@@ -255,11 +474,25 @@ pub fn parse_index(index: &str, body: &[u8]) -> Result<Vec<Listed>, String> {
    if body.len() > INDEX_LIMIT {
       return Err(format!("the index is over {} KiB", INDEX_LIMIT >> 10));
    }
-   let entries = serde_json::from_slice::<Vec<Entry>>(body)
-      .map_err(|err| format!("not a plugin index: {err}"))?;
+   let resolved = match serde_json::from_slice::<Vec<Entry>>(body) {
+      Ok(entries) => entries.into_iter().map(|entry| entry.resolve(index)).collect::<Vec<_>>(),
+      Err(err) => {
+         // Valenced's format: one object with the plugins by ID.
+         let valenced = serde_json::from_slice::<ValencedIndex>(body)
+            .map_err(|_| format!("not a plugin index: {err}"))?;
+         if valenced.format != 1 {
+            return Err(format!("index format {} is newer than Rusty reads", valenced.format));
+         }
+         valenced
+            .plugins
+            .into_iter()
+            .map(|(id, plugin)| plugin.resolve(&id, index))
+            .collect()
+      },
+   };
    let mut listed = Vec::<Listed>::new();
-   for entry in entries {
-      match entry.resolve(index) {
+   for item in resolved {
+      match item {
          Ok(item) if listed.iter().any(|other| other.name == item.name) => {
             log::info!("plugin repo {index}: {} is listed twice", item.name);
          },
@@ -681,7 +914,15 @@ pub(crate) fn updates(installed: &[(String, String)]) -> Vec<Newer> {
                continue;
             },
          };
-         let crc = crc32fast::hash(&bytes);
+         // A zip artifact is compared by the plugin it carries.
+         let plugin = match crate::payload(name, bytes.clone()) {
+            Ok(plugin) => plugin,
+            Err(err) => {
+               log::info!("update check: {name} from {repo}: {err}");
+               continue;
+            },
+         };
+         let crc = crc32fast::hash(&plugin);
          if crate::code_crc(name).is_none_or(|running| running == crc) {
             continue;
          }
@@ -692,7 +933,7 @@ pub(crate) fn updates(installed: &[(String, String)]) -> Vec<Newer> {
                sha256: Some(sha256(&bytes)),
             },
             crc,
-            wasm: bytes.starts_with(crate::WASM_MAGIC),
+            wasm: plugin.starts_with(crate::WASM_MAGIC),
          });
       }
    }

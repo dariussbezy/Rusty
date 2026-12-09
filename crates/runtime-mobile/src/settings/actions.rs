@@ -227,6 +227,28 @@ fn press(pressed: Press) {
             }
          }
       },
+      Press::OpenAuthor(of, person, contact) => {
+         let plugins = settings().plugins.clone();
+         let people = layout::people_of(of, &plugins);
+         let contact = usize::from(contact);
+         let url = people.get(usize::from(person)).and_then(|person| {
+            match person.discord.get(contact) {
+               Some(id) => Some(format!("https://discord.com/users/{id}")),
+               // Past the profiles: `contact` counts them first.
+               None => {
+                  person
+                     .links
+                     .get(contact - person.discord.len())
+                     .map(|(url, _)| url.clone())
+               },
+            }
+         });
+         if let Some(url) = url
+            && let Err(err) = crate::picker::open(&url)
+         {
+            toast(&format!("Couldn't open it: {err}"));
+         }
+      },
       Press::ReloadDiscord => {
          if let Err(err) = crate::relaunch() {
             toast(&format!("Couldn't reload Discord: {err}"));
@@ -388,6 +410,21 @@ fn confirm(overlay: Overlay) {
             settings().browse_kept.push(done.name.clone());
          }
          installed(result, &layout::display_name(&item.name));
+      },
+      Overlay::ConfirmVersion(listing, at) => {
+         let Some((item, _)) = layout::listing(listing) else {
+            toast("That plugin is no longer listed");
+            return;
+         };
+         let Some((version, _)) = item.versions.get(usize::from(at)).cloned() else {
+            toast("That version is no longer listed");
+            return;
+         };
+         let result = phoenix_runtime::update::install_version(&item, &version);
+         if let Ok(done) = &result {
+            settings().browse_kept.push(done.name.clone());
+         }
+         installed(result, &format!("{} {version}", layout::display_name(&item.name)));
       },
       Overlay::ConfirmUninstall(index) => {
          if let Some(plugin) = plugin(index) {
