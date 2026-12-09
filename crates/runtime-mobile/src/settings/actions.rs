@@ -307,14 +307,19 @@ fn press(pressed: Press) {
       Press::PickFont(face) => pick_font(face),
       Press::ImportFont => import_font(),
       Press::CopyCaptures => {
-         let captures = crate::capture::read();
-         if captures.is_empty() {
-            toast("Nothing captured yet");
-         } else {
-            match crate::picker::copy(&captures) {
-               Ok(()) => toast("Copied the captures"),
-               Err(err) => toast(&format!("Couldn't copy: {err}")),
-            }
+         match crate::capture::next_part() {
+            None => toast("Nothing captured yet"),
+            Some((part, parts, captures)) => {
+               match crate::picker::copy(&captures) {
+                  Ok(()) if parts == 1 => toast("Copied the captures"),
+                  Ok(()) => {
+                     toast(&format!(
+                        "Copied part {part} of {parts}. Press again for the next"
+                     ));
+                  },
+                  Err(err) => toast(&format!("Couldn't copy: {err}")),
+               }
+            },
          }
       },
       Press::ClearCaptures => {

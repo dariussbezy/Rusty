@@ -479,6 +479,44 @@ fn recolor_nested(theme: &ColorTheme, value: &mut Value, cache: &mut HashMap<u32
    }
 }
 
+/// The first word of Discord's press programs: a view's fill and border at
+/// rest and while pressed, which rows, buttons and message highlights run.
+const PRESS_PROGRAM: i32 = 1_000_317_388;
+/// Where a press program counts its color entries; each entry after it is
+/// `[channel, at rest, pressed, flag]`.
+const PRESS_COUNT: usize = 20;
+/// The background and border channels, whose entries hold ARGB colors.
+const PRESS_COLORS: [i32; 2] = [8, 10];
+
+/// Recolors the colors a press program holds.
+fn recolor_program(theme: &ColorTheme, words: &mut [i32], cache: &mut HashMap<u32, u32>) -> bool {
+   if words.first() != Some(&PRESS_PROGRAM) {
+      return false;
+   }
+   let Some(count) = words.get(PRESS_COUNT).and_then(|count| usize::try_from(*count).ok()) else {
+      return false;
+   };
+   let Some(entries) = words
+      .get_mut(PRESS_COUNT + 1..)
+      .and_then(|rest| rest.get_mut(..count.checked_mul(4)?))
+   else {
+      return false;
+   };
+   let mut changed = false;
+   for entry in entries.as_chunks_mut::<4>().0 {
+      if !PRESS_COLORS.contains(&entry[0]) {
+         continue;
+      }
+      for word in &mut entry[1..3] {
+         let old = word.cast_unsigned();
+         let new = *cache.entry(old).or_insert_with(|| transform(theme, old));
+         *word = new.cast_signed();
+         changed |= new != old;
+      }
+   }
+   changed
+}
+
 /// Recolors `ops` for the chosen theme and swaps icons for the chosen pack.
 /// Returns whether anything changed.
 pub fn apply(ops: &mut [Op]) -> bool {
@@ -509,7 +547,9 @@ pub fn apply(ops: &mut [Op]) -> bool {
                changed = true;
             }
          } else if theme.tint.is_some() || theme.accent.is_some() {
-            changed |= if is_color(key.key()) {
+            changed |= if let Value::Words(words) = value {
+               recolor_program(theme, words, cache)
+            } else if is_color(key.key()) {
                recolor_value(theme, value, cache)
             } else {
                recolor_nested(theme, value, cache)

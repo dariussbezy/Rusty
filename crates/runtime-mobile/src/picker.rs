@@ -19,23 +19,11 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// The file the user chose, by name, or `None` when they backed out.
 pub type Picked = Result<Option<(String, Vec<u8>)>, String>;
 
-/// Shows `text` briefly at the bottom of the screen.
-#[cfg(target_os = "android")]
-pub fn toast(text: &str) -> Result<(), String> {
-   host::send(
-      Method::SystemOverlayToast,
-      &[(Field::Text, Value::Str(text.to_owned()))],
-      Vec::new(),
-   )
-   .map_err(|err| err.to_string())
-}
-
-/// Shows `text` briefly in a banner at the top of the screen, since iOS
-/// Phoenix takes `SystemOverlay.toast` and shows nothing.
-#[cfg(target_os = "ios")]
+/// Shows `text` briefly the way Discord shows its own toasts, on both
+/// platforms: never the system's toast.
 #[expect(
    clippy::unnecessary_wraps,
-   reason = "the same signature as Android's, which can fail"
+   reason = "callers handle the failure of the other ways to tell the user"
 )]
 pub fn toast(text: &str) -> Result<(), String> {
    crate::patches::banners::show_toast(
@@ -47,7 +35,6 @@ pub fn toast(text: &str) -> Result<(), String> {
 }
 
 /// About Android's `Toast.LENGTH_SHORT`, 2 s.
-#[cfg(target_os = "ios")]
 const TOAST_MS: u64 = 2500;
 
 /// Copies `text` to the Android clipboard.

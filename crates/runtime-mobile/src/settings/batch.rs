@@ -471,6 +471,24 @@ impl Settings {
          let _ = first;
          return false;
       }
+      if navigator.rust_pages.as_ref().is_some_and(|known| *known != ids) {
+         // Rust changed its own pages under ours (a notification or link
+         // opened something, or Rust went back): it navigated without us, so
+         // ours close. Keeping them on top took every back gesture after
+         // this, and the screen snapped back.
+         navigator.rust_pages = Some(ids);
+         let ours = std::mem::take(&mut screen.stack)
+            .into_iter()
+            .flat_map(|page| page.ids)
+            .collect::<Vec<i32>>();
+         self.overlay = None;
+         self.forget(&ours);
+         out.push(original);
+         if !ours.is_empty() {
+            out.push(Op::Delete { ids: ours });
+         }
+         return true;
+      }
       let mut all = ids.clone();
       all.extend(screen.stack.iter().map(|page| page.root));
       navigator.rust_pages = Some(ids);

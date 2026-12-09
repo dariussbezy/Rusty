@@ -137,6 +137,10 @@ impl FromStr for Prop {
    type Err = UnknownProp;
 
    fn from_str(name: &str) -> Result<Self, Self::Err> {
+      // Keys past PROPS, as the debug shell and captures write them.
+      if let Some(key) = name.strip_prefix('#').and_then(|key| key.parse::<u16>().ok()) {
+         return Ok(Self(key));
+      }
       PROPS
          .iter()
          .position(|known| *known == name)
@@ -492,6 +496,54 @@ pub struct Templates {
    pub knob_off:      Props,
    pub track_worklet: Worklet,
    pub knob_worklet:  Worklet,
+   /// Discord's alert and its buttons, with their motion, captured from
+   /// Phoenix iOS ("Delete Message").
+   pub native:        Natives,
+}
+
+/// A captured subtree whose views run Discord's own motion programs.
+#[derive(Debug)]
+pub struct Native {
+   pub node:  Node,
+   /// The slots its programs use, as captured. Rebound to fresh slots when
+   /// it is drawn.
+   pub slots: Vec<i32>,
+   /// The motion words Discord sends with it: they place its slots and run
+   /// its enter springs.
+   pub enter: Vec<i32>,
+}
+
+#[derive(Debug)]
+pub struct Natives {
+   pub alert:            Native,
+   pub brand_button:     Native,
+   pub secondary_button: Native,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RawNatives {
+   alert:            RawNative,
+   brand_button:     RawNative,
+   secondary_button: RawNative,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawNative {
+   node:  RawNode,
+   slots: Vec<i32>,
+   enter: Vec<i32>,
+}
+
+impl From<RawNative> for Native {
+   fn from(raw: RawNative) -> Self {
+      Self {
+         node:  raw.node.into(),
+         slots: raw.slots,
+         enter: raw.enter,
+      }
+   }
 }
 
 #[derive(Deserialize)]
@@ -511,6 +563,7 @@ struct RawTemplates {
    knob_off:      Vec<RawEntry>,
    track_worklet: Vec<i32>,
    knob_worklet:  Vec<i32>,
+   native:        RawNatives,
 }
 
 #[derive(Deserialize)]
@@ -762,6 +815,11 @@ pub fn templates() -> &'static Templates {
             .unwrap_or_else(|err| panic!("templates.json trackWorklet: {err}")),
          knob_worklet:  Worklet::try_from(raw.knob_worklet)
             .unwrap_or_else(|err| panic!("templates.json knobWorklet: {err}")),
+         native:        Natives {
+            alert:            raw.native.alert.into(),
+            brand_button:     raw.native.brand_button.into(),
+            secondary_button: raw.native.secondary_button.into(),
+         },
       }
    })
 }

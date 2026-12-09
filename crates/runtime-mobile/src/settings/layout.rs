@@ -66,7 +66,6 @@ use crate::settings::{
       template_color,
    },
    tree::{
-      Animate,
       Tree,
       text,
    },
@@ -268,8 +267,33 @@ fn button(
          (Prop::PADDING, Value::Rect([16.0, 0.0, 16.0, 0.0])),
       ]);
    }
-   let tree = colored(node(ViewKind::View, props, kids), variant.background());
+   let mut tree = colored(node(ViewKind::View, props, kids), variant.background());
+   press_program(&mut tree, variant);
    pressable(tree, label_text, press)
+}
+
+/// Gives a button Discord's press program (captured from an alert's
+/// button): its fill springs darker while held, instead of the host's
+/// generic highlight.
+fn press_program(tree: &mut Tree, variant: Variant) {
+   const BUTTON: u32 = 4037;
+   let native = &templates().native.brand_button;
+   for (key, value) in &native.node.props {
+      if [
+         prop!("worklet"),
+         prop!("viewMotion"),
+         prop!("portalSlot"),
+         prop!("pressFeedback"),
+      ]
+      .contains(key)
+      {
+         tree.set(*key, Some(value.clone()));
+      }
+   }
+   tree.set(prop!("activeBackground"), None);
+   tree.src = Some(BUTTON);
+   tree.program = Some(native);
+   recolor_button(tree, variant);
 }
 
 /// Discord's IconButton: a rounded square holding `icon`, with `caption`
@@ -296,6 +320,8 @@ fn icon_button(
       ),
       variant.background(),
    );
+   let mut square = square;
+   press_program(&mut square, variant);
    if !caption {
       return pressable(square, name, press);
    }
@@ -1180,198 +1206,90 @@ fn sheet(kids: Vec<Tree>) -> Tree {
    root
 }
 
-/// One of an alert's buttons, as Discord's own alerts draw them.
-fn alert_button(text_value: &str, variant: Variant, press: Press) -> Tree {
-   let (background, border, foreground) = match variant {
-      Variant::Primary => (4_283_983_346, 352_321_535, 4_294_967_295),
-      Variant::Destructive => (0xFFDA_373C, 352_321_535, 4_294_967_295),
-      Variant::Secondary => (530_028_447, 177_706_911, 4_294_704_123),
-   };
-   let mut label_node = label(text_value, 14.0, 600, foreground);
-   label_node.set(prop!("maxLines"), Some(Value::I32(1)));
-   let inner = node(
-      ViewKind::View,
-      vec![
-         (prop!("direction"), Value::Str("row".to_owned())),
-         (prop!("width"), Value::Str("fill".to_owned())),
-         (prop!("align"), Value::Str("center".to_owned())),
-         (prop!("justify"), Value::Str("center".to_owned())),
-      ],
-      vec![label_node],
-   );
-   let outer = node(
-      ViewKind::Stack,
-      vec![
-         (Prop::PADDING, Value::Rect([21.0, 10.0, 21.0, 10.0])),
-         (prop!("width"), Value::Str("fill".to_owned())),
-         (prop!("minHeight"), Value::F64(40.0)),
-         (prop!("background"), Value::I64(background)),
-         (prop!("activeBackground"), Value::I64(background & 0xCCFF_FFFF)),
-         (Prop::RADIUS, Value::F64(8.0)),
-         (prop!("borderColor"), Value::I64(border)),
-         (prop!("borderWidth"), Value::F64(1.0)),
-         (prop!("clip"), Value::Bool(true)),
-      ],
-      vec![inner],
-   );
-   pressable(outer, text_value, press)
+/// Discord's alert button colors for `variant`: its fill at rest and while
+/// pressed, which its press program springs between.
+const fn press_colors(variant: Variant) -> (i64, i64) {
+   match variant {
+      Variant::Primary => (0xFF58_65F2, 0xFF3A_48A3),
+      Variant::Destructive => (0xFFDA_373C, 0xFFA1_2828),
+      Variant::Secondary => (0x1F97_979F, 0x3397_979F),
+   }
 }
 
-/// Makes `tree` enter from `from` (its own props with these replaced) to its
-/// own props, on the motion program Discord's own animated views run.
-fn entering(mut tree: Tree, from: &[(Prop, Value)]) -> Tree {
-   let (_, program) = super::batch::switch_worklets();
-   let mut other = tree.props.clone();
-   for (key, value) in from {
-      other.retain(|(existing, _)| existing != key);
-      other.push((*key, value.clone()));
+/// Puts `variant`'s colors into a captured button's fill and press program.
+fn recolor_button(tree: &mut Tree, variant: Variant) {
+   let (rest, pressed) = press_colors(variant);
+   let (brand_rest, brand_pressed) = press_colors(Variant::Primary);
+   let bits = |color: i64| u32::try_from(color).unwrap_or_default().cast_signed();
+   for (key, value) in &mut tree.props {
+      if *key == prop!("background") {
+         *value = Value::I64(rest);
+      } else if *key == prop!("worklet")
+         && let Value::Words(words) = value
+      {
+         for word in words {
+            if *word == bits(brand_rest) {
+               *word = bits(rest);
+            } else if *word == bits(brand_pressed) {
+               *word = bits(pressed);
+            }
+         }
+      }
    }
-   tree.animate = Some(Animate {
-      worklet: program,
-      other,
-      flipped: true,
-      spring: phoenix_ui_mobile::motion::Spring::SWITCH,
-   });
+}
+
+/// One of an alert's buttons: Discord's own, with the press program that
+/// darkens it while held, captured from Phoenix iOS.
+fn alert_button(text_value: &str, variant: Variant, press: Press) -> Tree {
+   let natives = &templates().native;
+   let (native, label_src) = match variant {
+      Variant::Secondary => (&natives.secondary_button, 4042),
+      Variant::Primary | Variant::Destructive => (&natives.brand_button, 4039),
+   };
+   let mut tree = Tree::native(native);
+   if variant == Variant::Destructive {
+      recolor_button(&mut tree, variant);
+   }
+   tree.set(Prop::ACCESSIBILITY_LABEL, Some(text(text_value)));
+   tree.set(Prop::ACCESSIBILITY_ID, None);
+   if let Some(label_node) = tree.find(label_src) {
+      label_node.set(Prop::TEXT, Some(text(text_value)));
+   }
+   tree.press = Some(press);
    tree
 }
 
-/// Discord's own alert, as captured from Phoenix iOS ("Delete Message"): a
-/// blurred scrim that dismisses it, and a centered card up to 400 wide with
-/// the title, the content and the buttons stacked.
+/// Discord's own alert, captured from Phoenix iOS ("Delete Message") with
+/// its motion: the blurred scrim fades in, the card springs up into place,
+/// and both run their exit when the alert closes.
 fn alert(title: &str, content: Vec<Tree>, actions: Vec<Tree>) -> Tree {
-   let mut title_node = label(title, 20.0, 600, 4_294_704_123);
-   title_node.set(Prop::ROLE, Some(text("header")));
-   let mut header_kids = vec![title_node];
-   header_kids.extend(content);
-   let header = node(
-      ViewKind::View,
-      vec![
-         (prop!("direction"), Value::Str("column".to_owned())),
-         (prop!("width"), Value::Str("fill".to_owned())),
-         (Prop::GAP, Value::F64(8.0)),
-         (prop!("align"), Value::Str("center".to_owned())),
-      ],
-      header_kids,
-   );
-   let buttons = node(
-      ViewKind::View,
-      vec![
-         (prop!("direction"), Value::Str("column".to_owned())),
-         (prop!("width"), Value::Str("fill".to_owned())),
-         (Prop::GAP, Value::F64(12.0)),
-         (prop!("align"), Value::Str("stretch".to_owned())),
-      ],
-      actions,
-   );
-   let body = node(
-      ViewKind::View,
-      vec![
-         (prop!("direction"), Value::Str("column".to_owned())),
-         (Prop::PADDING, Value::Rect([24.0, 24.0, 24.0, 24.0])),
-         (prop!("width"), Value::Str("fill".to_owned())),
-         (Prop::GAP, Value::F64(24.0)),
-         (prop!("align"), Value::Str("stretch".to_owned())),
-      ],
-      vec![header, buttons],
-   );
-   let shadow = Value::Obj(vec![
-      (Prop::COLOR.key(), Value::I64(0xFF00_0000)),
-      (prop!("opacity").key(), Value::F64(0.239_215_686_917_305)),
-      (Prop::RADIUS.key(), Value::F64(32.0)),
-      (prop!("offsetX").key(), Value::F64(0.0)),
-      (prop!("offsetY").key(), Value::F64(-12.0)),
-      (prop!("elevation").key(), Value::F64(18.0)),
-      (prop!("elevationColor").key(), Value::I64(0xFF00_0000)),
-   ]);
-   let card = node(
-      ViewKind::View,
-      vec![
-         (prop!("direction"), Value::Str("column".to_owned())),
-         (Prop::PADDING, Value::Rect([1.0, 1.0, 1.0, 1.0])),
-         (prop!("width"), Value::Str("fill".to_owned())),
-         (prop!("maxWidth"), Value::F64(400.0)),
-         (prop!("align"), Value::Str("start".to_owned())),
-         (prop!("background"), Value::I64(template_color(0xFF24_2429))),
-         (Prop::RADIUS, Value::F64(24.0)),
-         (prop!("borderColor"), Value::I64(530_028_447)),
-         (prop!("borderWidth"), Value::F64(1.0)),
-         (prop!("clip"), Value::Bool(true)),
-         (prop!("shadow"), shadow),
-      ],
-      vec![body],
-   );
-   let fill = |extra: Vec<(Prop, Value)>, kids: Vec<Tree>| {
-      let mut props = vec![
-         (prop!("absolute"), Value::Bool(true)),
-         (prop!("paddingBox"), Value::Bool(true)),
-         (prop!("gravity"), Value::Str("top|start".to_owned())),
-         (prop!("width"), Value::Str("fill".to_owned())),
-         (Prop::HEIGHT, Value::Str("fill".to_owned())),
-      ];
-      props.extend(extra);
-      node(ViewKind::Stack, props, kids)
-   };
-   let blur = Value::Obj(vec![
-      (prop!("style").key(), Value::Str("default".to_owned())),
-      (prop!("theme").key(), Value::Str("dark".to_owned())),
-      (prop!("amount").key(), Value::F64(0.25)),
-      (Prop::TINT.key(), Value::I64(3_422_552_064)),
-      (prop!("fallback").key(), Value::I64(3_422_552_064)),
-   ]);
-   let scrim = pressable(
-      fill(
-         vec![(prop!("blur"), blur), (prop!("accessibilityHidden"), Value::Bool(true))],
-         Vec::new(),
-      ),
-      "Dismiss alert",
-      Press::CloseOverlay,
-   );
-   let content = node(
-      ViewKind::View,
-      vec![
-         (prop!("direction"), Value::Str("column".to_owned())),
-         (Prop::PADDING, Value::Rect([16.0, 75.0, 16.0, 75.0])),
-         (prop!("absolute"), Value::Bool(true)),
-         (prop!("paddingBox"), Value::Bool(true)),
-         (prop!("gravity"), Value::Str("top|start".to_owned())),
-         (prop!("width"), Value::Str("fill".to_owned())),
-         (Prop::HEIGHT, Value::Str("fill".to_owned())),
-         (prop!("align"), Value::Str("center".to_owned())),
-         (prop!("justify"), Value::Str("center".to_owned())),
-      ],
-      // The scrim fades in while the card grows into place, as Discord's do.
-      vec![entering(
-         node(
-            ViewKind::View,
-            vec![
-               (prop!("direction"), Value::Str("column".to_owned())),
-               (prop!("width"), Value::Str("fill".to_owned())),
-               (prop!("align"), Value::Str("center".to_owned())),
-            ],
-            vec![card],
-         ),
-         &[(prop!("opacity"), Value::F64(0.0)), (prop!("scale"), Value::F64(0.92))],
-      )],
-   );
-   let mut modal = node(
-      ViewKind::Modal,
-      vec![
-         (prop!("readerLock"), Value::Str("reader".to_owned())),
-         (prop!("chrome"), Value::Str("guest".to_owned())),
-         (Prop::ON, Value::Arr(vec![text("dismiss")])),
-      ],
-      vec![node(
-         ViewKind::Stack,
-         vec![
-            (prop!("width"), Value::Str("fill".to_owned())),
-            (Prop::HEIGHT, Value::Str("fill".to_owned())),
-         ],
-         vec![
-            entering(fill(Vec::new(), vec![scrim]), &[(prop!("opacity"), Value::F64(0.0))]),
-            content,
-         ],
-      )],
-   );
+   const SCRIM: u32 = 4022;
+   const DISMISS: u32 = 4023;
+   const HEADER: u32 = 4031;
+   const TITLE: u32 = 4032;
+   const ACTIONS: u32 = 4036;
+   let mut modal = Tree::native(&templates().native.alert);
+   if let Some(header) = modal.find(HEADER) {
+      let mut kids = header
+         .kids
+         .drain(..)
+         .filter(|kid| kid.src == Some(TITLE))
+         .collect::<Vec<_>>();
+      if let Some(title_node) = kids.first_mut() {
+         title_node.set(Prop::TEXT, Some(text(title)));
+         title_node.set(Prop::ACCESSIBILITY_LABEL, Some(text(title)));
+      }
+      kids.extend(content);
+      header.kids = kids;
+   }
+   if let Some(buttons) = modal.find(ACTIONS) {
+      buttons.kids = actions;
+   }
+   for src in [SCRIM, DISMISS] {
+      if let Some(scrim) = modal.find(src) {
+         scrim.press = Some(Press::CloseOverlay);
+      }
+   }
    modal.press = Some(Press::CloseOverlay);
    modal
 }

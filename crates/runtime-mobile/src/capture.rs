@@ -24,6 +24,11 @@ static ON: AtomicBool = AtomicBool::new(false);
 static FOLLOW: AtomicU32 = AtomicU32::new(0);
 const AFTER: u32 = 40;
 const FILE: &str = "captures.jsonl";
+/// The most one copy puts on the clipboard. Android's clipboard goes through
+/// a binder transaction, which fails past about 1 MB and takes Discord down.
+const PART: usize = 200 << 10;
+/// The next part [`next_part`] hands out.
+static NEXT_PART: AtomicU32 = AtomicU32::new(0);
 /// Past this, nothing more is recorded.
 const LIMIT: u64 = 16 << 20;
 
@@ -61,7 +66,7 @@ pub fn record(ops: &[Op]) {
    if overlay {
       FOLLOW.store(AFTER, Ordering::Relaxed);
    } else if FOLLOW
-      .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1))
+      .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1))
       .is_err()
    {
       return;
@@ -96,6 +101,32 @@ pub fn read() -> String {
       .unwrap_or_default()
 }
 
+/// The next clipboard-sized part of the captures, whole lines only, as
+/// `(part, parts, text)`. Starts over after the last one.
+#[must_use]
+pub fn next_part() -> Option<(usize, usize, String)> {
+   let all = read();
+   let mut parts: Vec<String> = Vec::new();
+   for line in all.lines() {
+      match parts.last_mut() {
+         Some(part) if part.len() + line.len() < PART => {
+            part.push_str(line);
+            part.push('
+');
+         },
+         _ => parts.push(format!("{line}
+")),
+      }
+   }
+   if parts.is_empty() {
+      return None;
+   }
+   let count = parts.len();
+   let at = usize::try_from(NEXT_PART.load(Ordering::Relaxed)).unwrap_or(0) % count;
+   NEXT_PART.store(u32::try_from((at + 1) % count).unwrap_or(0), Ordering::Relaxed);
+   Some((at + 1, count, parts.swap_remove(at)))
+}
+
 #[must_use]
 pub fn count() -> usize {
    read().lines().count()
@@ -103,6 +134,7 @@ pub fn count() -> usize {
 
 pub fn clear() {
    FOLLOW.store(0, Ordering::Relaxed);
+   NEXT_PART.store(0, Ordering::Relaxed);
    if let Some(path) = path()
       && let Err(err) = std::fs::remove_file(&path)
       && err.kind() != std::io::ErrorKind::NotFound

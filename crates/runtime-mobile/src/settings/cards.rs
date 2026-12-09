@@ -302,5 +302,6 @@ pub const fn node(kind: ViewKind, props: Props, kids: Vec<Tree>) -> Tree {
       press: None,
       slot: None,
       animate: None,
+      program: None,
    }
 }

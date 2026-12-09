@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use phoenix_ui_mobile::{
+   Native,
    Node,
    Prop,
    Props,
@@ -30,6 +31,9 @@ pub struct Tree {
    pub press:   Option<Press>,
    pub slot:    Option<Slot>,
    pub animate: Option<Animate>,
+   /// Set on the root of a captured Discord subtree whose views run Discord's
+   /// own motion programs: its slots are rebound when it is drawn.
+   pub program: Option<&'static Native>,
 }
 
 /// A node the host animates between two prop sets, like a switch's knob.
@@ -55,7 +59,15 @@ impl Tree {
          press: None,
          slot: None,
          animate: None,
+         program: None,
       }
+   }
+
+   /// A captured Discord subtree with its motion programs.
+   pub fn native(native: &'static Native) -> Self {
+      let mut tree = Self::from_template(&native.node);
+      tree.program = Some(native);
+      tree
    }
 
    pub fn set(&mut self, key: Prop, value: Option<Value>) {
@@ -103,6 +115,11 @@ pub fn same_shape(old: &Tree, new: &Tree) -> bool {
    old.kind == new.kind
       && old.press == new.press
       && old.slot == new.slot
+      && match (old.program, new.program) {
+         (None, None) => true,
+         (Some(a), Some(b)) => std::ptr::eq(a, b),
+         _ => false,
+      }
       && match (&old.animate, &new.animate) {
          (None, None) => {
             old.props
@@ -143,15 +160,23 @@ impl SlotPool {
    /// The first of `count` slots for `node`, and whether they were used
    /// before.
    pub fn take(&mut self, node: i32, count: i32) -> (i32, bool) {
-      let (first, reused) = if let Some(at) = self.free.iter().position(|&(_, size)| size == count)
-      {
+      let (first, reused) = self.reserve(count);
+      self.own(node, first, count);
+      (first, reused)
+   }
+
+   /// The first of `count` slots, before the node that owns them has an id.
+   pub fn reserve(&mut self, count: i32) -> (i32, bool) {
+      if let Some(at) = self.free.iter().position(|&(_, size)| size == count) {
          (self.free.swap_remove(at).0, true)
       } else {
          self.next -= count;
          (self.next, false)
-      };
+      }
+   }
+
+   pub fn own(&mut self, node: i32, first: i32, count: i32) {
       self.owned.insert(node, (first, count));
-      (first, reused)
    }
 
    pub fn release(&mut self, node: i32) {

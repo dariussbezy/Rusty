@@ -59,6 +59,50 @@ const PAGE_HEADER: u32 = 0x562;
 const PAGE_BACK: u32 = 0x565;
 const PAGE_TITLE: u32 = 0x56A;
 
+/// Phoenix keys a view's portal by its id over this bit.
+const PORTAL: i32 = 0x7000_0000;
+
+/// `word` with a captured slot replaced by the slot it is rebound to, the
+/// innermost subtree first, and a captured view's portal by its new one.
+fn rebound(word: i32, remap: &[Vec<(i32, i32)>], portal: Option<(i32, i32)>) -> i32 {
+   if let Some((from, to)) = portal
+      && word == from
+   {
+      return to;
+   }
+   remap
+      .iter()
+      .rev()
+      .find_map(|pairs| pairs.iter().find(|(from, _)| *from == word).map(|(_, to)| *to))
+      .unwrap_or(word)
+}
+
+/// Rebinds the slots and portal in a captured `worklet`, `viewMotion` or
+/// `portalSlot` value.
+fn rebind(value: &mut Value, remap: &[Vec<(i32, i32)>], portal: Option<(i32, i32)>) {
+   match value {
+      Value::Words(words) => {
+         for word in words {
+            *word = rebound(*word, remap, portal);
+         }
+      },
+      Value::Arr(items) => {
+         for item in items {
+            match item {
+               Value::I32(word) => *word = rebound(*word, remap, portal),
+               Value::I64(word) => {
+                  if let Ok(small) = i32::try_from(*word) {
+                     *word = i64::from(rebound(small, remap, portal));
+                  }
+               },
+               _ => {},
+            }
+         }
+      },
+      _ => {},
+   }
+}
+
 impl Settings {
    pub fn page_index(&self) -> usize {
       self.screen.as_ref().map_or(0, |screen| {
@@ -68,6 +112,14 @@ impl Settings {
 
    pub fn build(&mut self, tree: &mut Tree, inherited: Option<Press>, ops: &mut Vec<Op>) -> i32 {
       let press = tree.press.or(inherited);
+      let program = tree.program.map(|native| {
+         let count = i32::try_from(native.slots.len()).unwrap_or(0);
+         let (first, _) = self.slots.reserve(count);
+         self
+            .remap
+            .push(native.slots.iter().copied().zip(first..).collect());
+         (native, first, count)
+      });
       let kids = tree
          .kids
          .iter_mut()
@@ -79,6 +131,23 @@ impl Settings {
          self.handlers.insert(tree.id, press);
       }
       let mut props = tree.props.clone();
+      if !self.remap.is_empty() {
+         let portal = tree.src.and_then(|src| i32::try_from(src).ok()).map(|src| {
+            (PORTAL | src, PORTAL | tree.id)
+         });
+         for (_, value) in &mut props {
+            rebind(value, &self.remap, portal);
+         }
+      }
+      let enter = program.map(|(native, first, count)| {
+         self.slots.own(tree.id, first, count);
+         let mut words = native.enter.clone();
+         for word in &mut words {
+            *word = rebound(*word, &self.remap, None);
+         }
+         self.remap.pop();
+         words
+      });
       let motion = tree.animate.as_ref().map(|animate| {
          let (first, reused) = self.slots.take(tree.id, animate.worklet.slot_count());
          let bound = animate.worklet.bind(first);
@@ -104,6 +173,9 @@ impl Settings {
       });
       if let Some(commands) = motion {
          self.motion.extend(motion::words(&commands));
+      }
+      if let Some(words) = enter {
+         self.motion.extend(words);
       }
       if !kids.is_empty() {
          ops.push(Op::Children {

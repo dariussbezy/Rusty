@@ -371,6 +371,9 @@ struct Settings {
    /// Motion words for nodes built since the last batch went out. They run
    /// after the batch attaches those nodes.
    motion:         Vec<i32>,
+   /// While a captured subtree builds: its captured slots and the ones they
+   /// are rebound to.
+   remap:          Vec<Vec<(i32, i32)>>,
    navigators:     HashSet<i32>,
    screen:         Option<Screen>,
    handlers:       HashMap<i32, Press>,
@@ -399,6 +402,7 @@ static SETTINGS: LazyLock<Mutex<Settings>> = LazyLock::new(|| {
          owned: HashMap::new(),
       },
       motion:         Vec::new(),
+      remap:          Vec::new(),
       navigators:     HashSet::new(),
       screen:         None,
       handlers:       HashMap::new(),
