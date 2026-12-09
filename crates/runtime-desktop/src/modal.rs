@@ -3524,7 +3524,7 @@ impl Tree<'_> {
             });
             Some(self.children(row, node))
          },
-         PageKind::Column { gap, align } => {
+         PageKind::Column { gap, align, .. } => {
             let mut column = gpui::v_stack(gap.px())?;
             gpui::style_div(&mut column, |s| {
                s.length(s.at.size[0], W_FULL);

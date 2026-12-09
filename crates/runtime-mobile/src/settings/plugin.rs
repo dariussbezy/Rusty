@@ -21,18 +21,15 @@ use crate::settings::{
    tree::Tree,
 };
 
-/// A plugin's settings page, like Valenced's: its settings only. Everything
-/// else is on the options sheet the Plugins page opens.
+/// A plugin's settings page, like Valenced's: its settings only, in the
+/// order the plugin lists them. Everything else is on the options sheet the
+/// Plugins page opens.
 pub fn plugin_sections(index: usize, plugin: &PluginInfo) -> Vec<Tree> {
-   let (rows, fields) = setting_controls(index, plugin);
    let mut sections = Vec::new();
    if let PluginState::Failed(error) = &plugin.state {
       sections.push(notice_section("Failed", error, true));
    }
-   if !rows.is_empty() {
-      sections.push(section("Settings", rows));
-   }
-   sections.extend(fields);
+   sections.extend(setting_sections(index, plugin));
    if plugin.settings.is_empty() {
       sections.push(notice_section("No settings", "This plugin has nothing to set.", false));
    }
@@ -54,9 +51,32 @@ pub fn plugin_sections(index: usize, plugin: &PluginInfo) -> Vec<Tree> {
    sections
 }
 
-fn setting_controls(index: usize, plugin: &PluginInfo) -> (Vec<Tree>, Vec<Tree>) {
-   let mut rows = Vec::new();
-   let mut fields = Vec::new();
+/// Rows gathered under one heading until the next.
+struct Group {
+   title: String,
+   rows:  Vec<Tree>,
+}
+
+impl Group {
+   /// Ends this group, starting the next under `title`.
+   fn close(&mut self, sections: &mut Vec<Tree>, title: &str) {
+      let rows = std::mem::take(&mut self.rows);
+      if !rows.is_empty() {
+         sections.push(section(&self.title, rows));
+      }
+      title.clone_into(&mut self.title);
+   }
+}
+
+/// The settings in the plugin's order. Switches and buttons gather in groups,
+/// a notice without text heads the next group (Valenced's table group
+/// titles), and fields and choices are groups of their own.
+fn setting_sections(index: usize, plugin: &PluginInfo) -> Vec<Tree> {
+   let mut sections = Vec::new();
+   let mut group = Group {
+      title: "Settings".to_owned(),
+      rows:  Vec::new(),
+   };
    for (at, setting) in plugin.settings.iter().enumerate() {
       let press = Press::Setting(index, at);
       let description = setting.description.as_deref();
@@ -72,7 +92,7 @@ fn setting_controls(index: usize, plugin: &PluginInfo) -> (Vec<Tree>, Vec<Tree>)
       };
       match &setting.control {
          Control::Switch(on) => {
-            rows.push(switch_row(
+            group.rows.push(switch_row(
                None,
                &setting.title,
                description,
@@ -86,19 +106,33 @@ fn setting_controls(index: usize, plugin: &PluginInfo) -> (Vec<Tree>, Vec<Tree>)
             if let Some(inner) = row.kids.first_mut() {
                inner.kids.remove(0);
             }
-            rows.push(row);
+            group.rows.push(row);
+         },
+         Control::Notice { danger: false } if description.is_none_or(str::is_empty) => {
+            group.close(&mut sections, &setting.title);
          },
          Control::Notice { danger } => {
-            fields.push(notice_section(
+            group.close(&mut sections, "");
+            sections.push(notice_section(
                &setting.title,
                description.unwrap_or(""),
                *danger,
             ));
          },
-         Control::Text(current) => fields.push(field(current, InputKind::Text)),
-         Control::Secret(current) => fields.push(field(current, InputKind::Secret)),
-         Control::Number(number) => fields.push(field(&number.to_string(), InputKind::Number)),
+         Control::Text(current) => {
+            group.close(&mut sections, "");
+            sections.push(field(current, InputKind::Text));
+         },
+         Control::Secret(current) => {
+            group.close(&mut sections, "");
+            sections.push(field(current, InputKind::Secret));
+         },
+         Control::Number(number) => {
+            group.close(&mut sections, "");
+            sections.push(field(&number.to_string(), InputKind::Number));
+         },
          Control::Select { options, chosen } => {
+            group.close(&mut sections, "");
             let rows = (0..)
                .zip(options)
                .map(|(option, choice)| {
@@ -109,9 +143,11 @@ fn setting_controls(index: usize, plugin: &PluginInfo) -> (Vec<Tree>, Vec<Tree>)
                   )
                })
                .collect();
-            fields.push(section(&setting.title, rows));
+            sections.push(section(&setting.title, rows));
+            push_note(&mut sections, description);
          },
          Control::Multi { options, chosen } => {
+            group.close(&mut sections, "");
             let rows = (0..)
                .zip(options)
                .map(|(option, choice)| {
@@ -122,9 +158,18 @@ fn setting_controls(index: usize, plugin: &PluginInfo) -> (Vec<Tree>, Vec<Tree>)
                   )
                })
                .collect();
-            fields.push(section(&setting.title, rows));
+            sections.push(section(&setting.title, rows));
+            push_note(&mut sections, description);
          },
       }
    }
-   (rows, fields)
+   group.close(&mut sections, "");
+   sections
+}
+
+/// A choice's description under its rows.
+fn push_note(sections: &mut Vec<Tree>, description: Option<&str>) {
+   if let Some(description) = description.filter(|text| !text.is_empty()) {
+      sections.push(notice_section("", description, false));
+   }
 }

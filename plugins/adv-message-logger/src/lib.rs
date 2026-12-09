@@ -2803,6 +2803,16 @@ async fn resolve_names(id: u64) {
    });
 }
 
+/// A heading over the settings after it, like Valenced's table group titles.
+fn heading(key: &str, title: &str) -> Spec {
+   Spec {
+      key:         format!("section:{key}"),
+      title:       title.to_owned(),
+      description: None,
+      kind:        Kind::Button(None),
+   }
+}
+
 fn switch(key: &str, title: &str, description: Option<&str>, default: bool) -> Spec {
    Spec {
       key:         key.to_owned(),
@@ -2849,6 +2859,7 @@ fn text(key: &str, title: &str, description: &str) -> Spec {
 /// Filters, Local storage.
 fn define_settings() {
    sunbird::plugin::settings::define(&[
+      heading("journal", "Journal"),
       button(
          "journalDeleted",
          "Deleted messages",
@@ -2861,6 +2872,7 @@ fn define_settings() {
          Some("Open the journal of edited messages"),
          "Transcript",
       ),
+      heading("capture", "Capture"),
       switch("logDeletes", "Log deletions", None, true),
       switch("logEdits", "Log edits", None, true),
       switch("skipBots", "Skip bots", None, true),
@@ -2901,6 +2913,7 @@ fn define_settings() {
          QuoteAuthorAs::choices(),
          "mention",
       ),
+      heading("chat", "In chat"),
       switch(
          "showTag",
          "Show a tag next to the name",
@@ -2932,6 +2945,7 @@ fn define_settings() {
          Some("Deleted and edited message, username and highlight colors"),
          "PaintbrushThick",
       ),
+      heading("filters", "Filters"),
       switch("onlySelectedServers", "Ignore all servers except…", None, false),
       button(
          "chooseServers",
@@ -2961,6 +2975,7 @@ fn define_settings() {
          "Other ignored server IDs",
          "Server IDs separated by commas or spaces",
       ),
+      heading("storage", "Local storage"),
       switch("persist", "Save history across restarts", None, true),
       switch(
          "rememberReceived",
@@ -2968,18 +2983,18 @@ fn define_settings() {
          Some("Messages received before a restart can still be logged when edited or deleted"),
          true,
       ),
+      button(
+         "clearEverything",
+         "Clear everything",
+         Some("The history and the cached messages on this device"),
+         "Trash",
+      ),
       select(
          "retentionDays",
          "History retention",
          "How long logged messages are kept",
          Retention::choices(),
          "7",
-      ),
-      button(
-         "clearEverything",
-         "Clear everything",
-         Some("The history and the cached messages on this device"),
-         "Trash",
       ),
    ]);
 }

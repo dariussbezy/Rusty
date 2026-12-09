@@ -232,7 +232,8 @@ pub fn draft(page: u32, node: &PageNode) -> Draft {
             kids(),
          )
       },
-      PageKind::Column { gap, align: at } => {
+      PageKind::Column { wrap: true, .. } => table(page, node),
+      PageKind::Column { gap, align: at, .. } => {
          view(
             ViewKind::View,
             vec![
@@ -495,6 +496,236 @@ fn input(page: u32, key: u32, text: &str, placeholder: &str, multiline: bool) ->
       input.set(prop!("multiline"), multiline.then_some(Value::Bool(true)));
       input.set(Prop::ON, Some(Value::Arr(vec![str("changeText")])));
       input.press = Some(Handler::TreeInput { page, key });
+   }
+   root
+}
+
+const RADII: [Prop; 5] = [
+   Prop::RADIUS,
+   Prop::RADIUS_TOP_LEFT,
+   Prop::RADIUS_TOP_RIGHT,
+   Prop::RADIUS_BOTTOM_LEFT,
+   Prop::RADIUS_BOTTOM_RIGHT,
+];
+const ICON_CHECK: &str = "res://ic_mana_checkmark_large";
+
+/// A row the group rounds, so it keeps no corners of its own.
+fn square(draft: &mut Draft) {
+   draft.props.retain(|(key, _)| !RADII.contains(key));
+}
+
+/// A table group like Discord's settings: the heading text first, then each
+/// other child as one of Discord's own rows, with dividers between.
+fn table(page: u32, node: &PageNode) -> Draft {
+   let layouts = templates();
+   let mut section = Draft::from_node(&layouts.section);
+   let mut children = node.children.as_slice();
+   if let Some((first, rest)) = children.split_first()
+      && let PageKind::Text {
+         text,
+         style: TextStyle::Heading,
+         ..
+      } = &first.kind
+   {
+      let mut header = Draft::from_node(&layouts.header);
+      header.set(Prop::TEXT, Some(str(text)));
+      section.kids.push(header);
+      children = rest;
+   }
+   if !children.is_empty() {
+      let mut group = Draft::from_node(&layouts.group);
+      group.kids = children
+         .iter()
+         .enumerate()
+         .flat_map(|(index, child)| {
+            let divider = (index > 0).then(|| Draft::from_node(&layouts.divider));
+            divider.into_iter().chain([table_row(page, child)])
+         })
+         .collect();
+      section.kids.push(group);
+   }
+   section
+}
+
+/// One child of a table group as a row: buttons as Discord's button rows
+/// (a pill as a choice, checked when active), toggles as its switch rows,
+/// texts as its value rows.
+fn table_row(page: u32, node: &PageNode) -> Draft {
+   match &node.kind {
+      PageKind::Button {
+         label: text,
+         icon,
+         style,
+         active,
+         disabled,
+      } => labeled_row(page, node.key, text, icon.as_ref(), *style, *active, *disabled),
+      PageKind::Toggle { label: text, on } => switch_table_row(page, node.key, text, *on),
+      PageKind::Text { text, style, color } => text_row(text, *style, *color),
+      _ => draft(page, node),
+   }
+}
+
+/// `root > row > [icon, label, chevron]`, or with a second line after a
+/// newline, `root > row > [icon, column > [title, subtitle]]`.
+fn labeled_row(
+   page: u32,
+   key: u32,
+   text: &str,
+   icon: Option<&IconSpec>,
+   style: ButtonStyle,
+   active: bool,
+   disabled: bool,
+) -> Draft {
+   let layouts = templates();
+   let (title, subtitle) = text
+      .split_once('\n')
+      .map_or((text, None), |(title, subtitle)| (title, Some(subtitle)));
+   let mut root = Draft::from_node(if subtitle.is_some() {
+      &layouts.switch_row
+   } else {
+      &layouts.button_row
+   });
+   square(&mut root);
+   root.set(Prop::ACCESSIBILITY_LABEL, Some(str(text)));
+   root.set(Prop::ACCESSIBILITY_ID, None);
+   let color = (style == ButtonStyle::Danger).then_some(DANGER);
+   if let Some(row) = root.kids.first_mut() {
+      if let Some(subtitle) = subtitle {
+         row.kids.truncate(2);
+         if let Some(column) = row.kids.get_mut(1) {
+            if let Some(title_node) = column.kids.get_mut(0) {
+               title_node.set(Prop::TEXT, Some(str(title)));
+               if let Some(color) = color {
+                  title_node.set(Prop::COLOR, Some(Value::I64(color)));
+               }
+            }
+            if let Some(subtitle_node) = column.kids.get_mut(1) {
+               subtitle_node.set(Prop::TEXT, Some(str(subtitle)));
+            }
+         }
+      } else {
+         if let Some(label_node) = row.kids.get_mut(1) {
+            label_node.set(Prop::TEXT, Some(str(title)));
+            if let Some(color) = color {
+               label_node.set(Prop::COLOR, Some(Value::I64(color)));
+            }
+         }
+         match style {
+            // A choice, checked when it is the one picked.
+            ButtonStyle::Pill if active => {
+               if let Some(check) = row.kids.get_mut(2).and_then(|wrap| wrap.kids.first_mut()) {
+                  check.set(Prop::URI, Some(str(ICON_CHECK)));
+               }
+            },
+            // Opens something, like a sub-page.
+            ButtonStyle::Secondary => {},
+            _ => row.kids.truncate(2),
+         }
+      }
+      match uri(icon) {
+         Some(uri) => {
+            if let Some(icon_node) = row.kids.get_mut(0) {
+               icon_node.set(Prop::URI, Some(str(&uri)));
+            }
+         },
+         None => {
+            if !row.kids.is_empty() {
+               row.kids.remove(0);
+            }
+         },
+      }
+   }
+   root.set(Prop::ACCESSIBILITY_CHECKED, (style == ButtonStyle::Pill).then_some(Value::Bool(active)));
+   if disabled {
+      root.set(Prop::ON, None);
+      root.set(Prop::ROLE, None);
+      root.set(prop!("opacity"), Some(Value::F64(0.5)));
+      return root;
+   }
+   root.set(Prop::ROLE, Some(str("button")));
+   root.set(Prop::ON, Some(Value::Arr(vec![str("press")])));
+   root.press = Some(Handler::Tree {
+      page,
+      key,
+      toggle: None,
+   });
+   root
+}
+
+/// Discord's switch row, drawn in its state without the settings' spring.
+fn switch_table_row(page: u32, key: u32, text: &str, on: bool) -> Draft {
+   let layouts = templates();
+   let (title, subtitle) = text
+      .split_once('\n')
+      .map_or((text, None), |(title, subtitle)| (title, Some(subtitle)));
+   let mut root = Draft::from_node(&layouts.switch_row);
+   square(&mut root);
+   root.set(Prop::ACCESSIBILITY_LABEL, Some(str(text)));
+   root.set(Prop::ACCESSIBILITY_CHECKED, Some(Value::Bool(on)));
+   root.set(Prop::ACCESSIBILITY_ID, None);
+   if let Some(row) = root.kids.first_mut() {
+      if let Some(column) = row.kids.get_mut(1) {
+         if let Some(title_node) = column.kids.get_mut(0) {
+            title_node.set(Prop::TEXT, Some(str(title)));
+         }
+         match subtitle {
+            Some(subtitle) => {
+               if let Some(subtitle_node) = column.kids.get_mut(1) {
+                  subtitle_node.set(Prop::TEXT, Some(str(subtitle)));
+               }
+            },
+            None => column.kids.truncate(1),
+         }
+      }
+      if let Some(track) = row.kids.get_mut(2).and_then(|wrap| wrap.kids.get_mut(0)) {
+         // The template is the switch turned on.
+         if !on {
+            track.props = layouts.track_off.clone();
+            if let Some(knob) = track.kids.get_mut(0) {
+               knob.props = layouts.knob_off.clone();
+            }
+         }
+         track.press = Some(Handler::Tree {
+            page,
+            key,
+            toggle: Some(!on),
+         });
+      }
+      if !row.kids.is_empty() {
+         row.kids.remove(0);
+      }
+   }
+   root.set(Prop::ROLE, Some(str("button")));
+   root.set(Prop::ON, Some(Value::Arr(vec![str("press")])));
+   root.press = Some(Handler::Tree {
+      page,
+      key,
+      toggle: Some(!on),
+   });
+   root
+}
+
+/// `root > row > [label]`, Discord's value row holding only wrapped text.
+fn text_row(text: &str, style: TextStyle, color: Option<u32>) -> Draft {
+   let mut root = Draft::from_node(&templates().value_row);
+   square(&mut root);
+   root.set(Prop::ON, None);
+   root.set(Prop::ROLE, None);
+   root.set(Prop::ACCESSIBILITY_LABEL, Some(str(text)));
+   if let Some(row) = root.kids.first_mut() {
+      row.kids.truncate(1);
+      if let Some(node) = row.kids.first_mut() {
+         node.set(Prop::TEXT, Some(str(text)));
+         let fallback = if matches!(style, TextStyle::Body | TextStyle::Heading) {
+            TEXT
+         } else {
+            MUTED
+         };
+         let color = color.map_or(fallback, |rgb| 0xFF00_0000 | i64::from(rgb));
+         node.set(Prop::COLOR, Some(Value::I64(color)));
+         node.set(Prop::FONT_SIZE, Some(Value::F64(14.0)));
+         node.set(Prop::LINE_HEIGHT, Some(Value::F64(18.0)));
+      }
    }
    root
 }

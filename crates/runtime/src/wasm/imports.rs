@@ -465,10 +465,15 @@ pub fn value_of(chosen: &Chosen) -> settings::Value {
    }
 }
 
+/// Settings keys with this prefix head a group of the settings after them.
+const SECTION: &str = "section:";
+
 /// The setting as the platform's settings page shows it.
 #[must_use]
 pub fn setting_of(spec: &settings::Spec, chosen: Option<&Chosen>) -> Setting {
    let control = match (&spec.kind, chosen) {
+      // A heading that starts a group of the settings after it.
+      _ if spec.key.starts_with(SECTION) => Control::Notice { danger: false },
       (settings::Kind::Switch(_), Some(Chosen::Switch(on))) => Control::Switch(*on),
       (settings::Kind::Switch(switch), _) => Control::Switch(switch.default),
       (settings::Kind::Text(_) | settings::Kind::Multiline(_), Some(Chosen::Text(text))) => {

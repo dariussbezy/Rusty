@@ -376,6 +376,9 @@ pub enum PageKind {
    Column {
       gap:   Space,
       align: Align,
+      /// A table group on phones: a heading text first, then each child as
+      /// one of Discord's own settings rows, with dividers between.
+      wrap:  bool,
    },
    Text {
       text:  String,

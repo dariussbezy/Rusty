@@ -1,6 +1,7 @@
-//! Valenced's sub-pages on Phoenix's own page, drawn from native nodes:
-//! History (search, filters, saved searches), Compare edits, Colors, Ignored
-//! and Servers.
+//! Valenced's sub-pages on Phoenix's own page: History (search, filters,
+//! saved searches), Compare edits, Colors, Ignored and Servers. Groups are
+//! columns marked `wrap`, which Rusty draws as Discord's own table groups and
+//! rows, like Valenced's `TableRowGroup`.
 
 use std::{
    cell::{
@@ -12,15 +13,15 @@ use std::{
 
 use crate::{
    ColorSlot,
-   HistoryFilter,
    FromJson,
-   ToJson,
+   HistoryFilter,
    Hook,
    IGNORED,
    Item,
    SERVERS,
    SavedFilter,
    Target,
+   ToJson,
    diff::{
       Part,
       diff,
@@ -44,6 +45,7 @@ use crate::{
          Align,
          Button,
          ButtonStyle,
+         Choice,
          Component,
          Input,
          InputStyle,
@@ -55,6 +57,7 @@ use crate::{
          Text,
          TextStyle,
          Toggle,
+         choose,
          current_place,
          open_page,
          toast,
@@ -117,14 +120,13 @@ enum Act {
    Filters,
    Clear,
    Save,
-   Apply(usize),
-   Unsave(usize),
+   Saved(usize),
    ByAuthor(String),
    ByChannel(Option<u64>),
    Details(u64, u64),
-   Jump(u64),
    More,
    Field(Field),
+   Slot(Option<ColorSlot>),
    Preset(ColorSlot, &'static str),
    Hex(ColorSlot),
    UseHex(ColorSlot),
@@ -148,7 +150,10 @@ struct History {
 enum View {
    History(Box<History>),
    Diff(u64),
-   Colors([String; 5]),
+   Colors {
+      slot:   Option<ColorSlot>,
+      drafts: [String; 5],
+   },
    Ignored,
    Servers {
       all:    Vec<(u64, String)>,
@@ -181,6 +186,9 @@ impl Builder {
       BASE + u32::try_from(self.acts.len() - 1).unwrap_or(0)
    }
 
+   /// In a group, a row: `Secondary` with a chevron (it opens something),
+   /// `Ghost` without, `Danger` in red, `Pill` a choice checked when
+   /// `active`. A newline starts the row's second line.
    fn button(&mut self, label: &str, act: Act, style: ButtonStyle, active: bool) -> Option<Node> {
       let tag = self.tag(act);
       node(
@@ -195,8 +203,19 @@ impl Builder {
       )
    }
 
-   fn pill(&mut self, label: &str, act: Act, active: bool) -> Option<Node> {
-      self.button(label, act, ButtonStyle::Pill, active)
+   /// A row that opens something.
+   fn link(&mut self, label: &str, act: Act) -> Option<Node> {
+      self.button(label, act, ButtonStyle::Secondary, false)
+   }
+
+   /// A row that does something in place.
+   fn action(&mut self, label: &str, act: Act) -> Option<Node> {
+      self.button(label, act, ButtonStyle::Ghost, false)
+   }
+
+   /// A radio row.
+   fn radio(&mut self, label: &str, act: Act, picked: bool) -> Option<Node> {
+      self.button(label, act, ButtonStyle::Pill, picked)
    }
 
    fn toggle(&mut self, label: &str, act: Act, on: bool) -> Option<Node> {
@@ -222,25 +241,13 @@ fn node(tag: u32, component: Component) -> Option<Node> {
       .ok()
 }
 
-fn stack(gap: Space, wrap: bool) -> Stack {
-   Stack {
-      gap,
-      align: Align::Stretch,
-      wrap,
-   }
-}
-
 fn column(gap: Space) -> Option<Node> {
-   node(0, Component::Column(stack(gap, false)))
-}
-
-fn row() -> Option<Node> {
    node(
       0,
-      Component::Row(Stack {
-         gap:   Space::Sm,
-         align: Align::Center,
-         wrap:  true,
+      Component::Column(Stack {
+         gap,
+         align: Align::Stretch,
+         wrap: false,
       }),
    )
 }
@@ -278,17 +285,26 @@ fn add(parent: &Node, child: Option<Node>) {
    }
 }
 
-/// A heading and its rows, like a Valenced table group.
+/// A Discord table group: `title` as its heading, then `rows`.
 fn group(title: &str, rows: Vec<Option<Node>>) -> Option<Node> {
-   let group = column(Space::Sm)?;
-   add(&group, label(title, TextStyle::Heading));
+   let group = node(
+      0,
+      Component::Column(Stack {
+         gap:   Space::None,
+         align: Align::Stretch,
+         wrap:  true,
+      }),
+   )?;
+   if !title.is_empty() {
+      add(&group, label(title, TextStyle::Heading));
+   }
    for row in rows {
       add(&group, row);
    }
    Some(group)
 }
 
-/// Pills for one choice of a filter.
+/// A radio group for one choice of a filter.
 fn choices(
    b: &mut Builder,
    title: &str,
@@ -296,16 +312,23 @@ fn choices(
    current: &str,
    make: fn(&'static str) -> Act,
 ) -> Option<Node> {
-   let pills = row()?;
-   for (value, text) in options {
-      add(&pills, b.pill(text, make(*value), *value == current));
-   }
-   group(title, vec![Some(pills)])
+   let rows = options
+      .iter()
+      .map(|(value, text)| b.radio(text, make(*value), *value == current))
+      .collect();
+   group(title, rows)
 }
 
 /// Puts a page up with `view`, and the search box when `search` is given.
 fn mount(title: &str, view: View, search: Option<(&str, &str)>) {
-   let Some(root) = node(ROOT, Component::Column(stack(Space::Md, false))) else {
+   let Some(root) = node(
+      ROOT,
+      Component::Column(Stack {
+         gap:   Space::Md,
+         align: Align::Stretch,
+         wrap:  false,
+      }),
+   ) else {
       return;
    };
    if let Some((initial, placeholder)) = search {
@@ -319,7 +342,7 @@ fn mount(title: &str, view: View, search: Option<(&str, &str)>) {
             columns:    1,
          }),
       ),
-      column(Space::Md),
+      column(Space::Lg),
    ) else {
       return;
    };
@@ -352,7 +375,7 @@ fn redraw() {
       let body = match &open.view {
          View::History(history) => history_body(&mut builder, history),
          View::Diff(id) => diff_body(*id),
-         View::Colors(drafts) => colors_body(&mut builder, drafts),
+         View::Colors { slot, drafts } => colors_body(&mut builder, *slot, drafts),
          View::Ignored => ignored_body(&mut builder),
          View::Servers { all, search } => servers_body(&mut builder, all, search),
       };
@@ -460,7 +483,7 @@ pub fn open_diff(id: u64) {
 pub fn open_colors() {
    let colors = crate::colors();
    let drafts = ColorSlot::ALL.map(|slot| colors.get(slot));
-   mount("Colors", View::Colors(drafts), None);
+   mount("Colors", View::Colors { slot: None, drafts }, None);
 }
 
 pub fn open_ignored() {
@@ -509,6 +532,26 @@ fn active_filters(filter: &HistoryFilter) -> usize {
    .filter(|on| *on)
    .count()
       + filter.has.len()
+}
+
+/// A short summary of a saved search, like Valenced's.
+fn summary(filter: &HistoryFilter) -> String {
+   let mut parts = Vec::new();
+   if !filter.query.is_empty() {
+      parts.push(format!("\"{}\"", filter.query));
+   }
+   if !filter.kind.is_empty() {
+      parts.push(filter.kind.clone());
+   }
+   let count = active_filters(filter);
+   if count > 0 {
+      parts.push(format!("{count} filters"));
+   }
+   if parts.is_empty() {
+      "Tap to apply".to_owned()
+   } else {
+      parts.join(" · ")
+   }
 }
 
 fn date_error(filter: &HistoryFilter) -> Option<&'static str> {
@@ -656,13 +699,15 @@ struct Context<'a> {
 
 impl Context<'_> {
    fn channel(&self, item: &Item) -> String {
-      match (item.channel, item.guild) {
-         (Some(channel), _) => self
-            .channels
-            .get(&channel)
-            .cloned()
-            .unwrap_or_else(|| if item.guild.is_none() { "Direct message".to_owned() } else { channel.to_string() }),
-         _ => String::new(),
+      match item.channel {
+         Some(channel) => self.channels.get(&channel).cloned().unwrap_or_else(|| {
+            if item.guild.is_none() {
+               "Direct message".to_owned()
+            } else {
+               channel.to_string()
+            }
+         }),
+         None => String::new(),
       }
    }
 
@@ -674,7 +719,8 @@ impl Context<'_> {
    }
 
    fn has(&self, item: &Item, what: &str) -> bool {
-      let text = !item.before.trim().is_empty() || item.after.as_deref().is_some_and(|after| !after.trim().is_empty());
+      let text = !item.before.trim().is_empty()
+         || item.after.as_deref().is_some_and(|after| !after.trim().is_empty());
       match what {
          "text" => text,
          "notext" => !text,
@@ -822,8 +868,145 @@ fn top(counts: impl Iterator<Item = (String, Act)>) -> Vec<(String, usize, Act)>
    seen
 }
 
+/// Valenced's filter groups, shown under Filters and saved searches.
+fn filter_groups(b: &mut Builder, body: &Node, history: &History) {
+   let filter = &history.filter;
+   add(
+      body,
+      choices(
+         b,
+         "Event",
+         &[("", "Edited and deleted"), ("edited", "Edited"), ("deleted", "Deleted")],
+         &filter.kind,
+         Act::Kind,
+      ),
+   );
+   let mut when = choices(
+      b,
+      "When",
+      &[
+         ("", "Any time"),
+         ("hour", "Last hour"),
+         ("today", "Today"),
+         ("day", "Last 24 hours"),
+         ("week", "Last 7 days"),
+         ("month", "Last 30 days"),
+         ("custom", "Between dates"),
+      ],
+      &filter.range,
+      Act::Range,
+   );
+   if filter.range == "custom"
+      && let Some(group) = &when
+   {
+      add(group, b.input(Act::Field(Field::From), &filter.from, "From date (YYYY-MM-DD)"));
+      add(group, b.input(Act::Field(Field::To), &filter.to, "To date (YYYY-MM-DD)"));
+      if let Some(error) = date_error(filter) {
+         add(group, colored(error, TextStyle::Muted, Some(RED)));
+      }
+   }
+   add(body, when.take());
+   add(
+      body,
+      choices(
+         b,
+         "Where",
+         &[("", "Everywhere"), ("servers", "Servers only"), ("dms", "Direct messages and groups")],
+         &filter.place,
+         Act::Place,
+      ),
+   );
+   add(
+      body,
+      choices(
+         b,
+         "Sent by",
+         &[
+            ("", "Anyone"),
+            ("people", "People only (no bots)"),
+            ("bots", "Bots only"),
+            ("me", "Only my messages"),
+            ("others", "Everyone but me"),
+         ],
+         &filter.sender,
+         Act::Sender,
+      ),
+   );
+   let mut must = vec![
+      ("text", "Has text"),
+      ("notext", "No text (only media or embeds)"),
+      ("link", "Has a link"),
+      ("media", "Has a photo, video or file"),
+      ("embed", "Has an embed"),
+      ("sticker", "Has a sticker"),
+      ("ping", "Pings me"),
+      ("everyone", "Pings @everyone or @here"),
+      ("reply", "Is a reply"),
+   ];
+   if filter.kind != "deleted" {
+      must.push(("textChanged", "Text changed in the edit"));
+   }
+   let toggles = must
+      .into_iter()
+      .map(|(what, text)| b.toggle(text, Act::Has(what), filter.has.iter().any(|has| has == what)))
+      .collect();
+   add(body, group("The message must", toggles));
+   let fields = vec![
+      b.input(Act::Field(Field::Author), &filter.author, "Authors: names or IDs, !name leaves one out"),
+      b.input(Act::Field(Field::Channel), &filter.channel, "Channels: names or IDs"),
+      b.input(Act::Field(Field::Server), &filter.server, "Servers: names or IDs"),
+   ];
+   add(body, group("Authors, channels and servers", fields));
+   let search_options = vec![
+      b.toggle("Match case", Act::Case, filter.case_sensitive),
+      b.toggle("Whole words only", Act::Word, filter.whole_word && !filter.regex),
+      b.toggle("Regular expression\nTested on the text before and after", Act::Regex, filter.regex),
+      label(
+         "Search tips: all words must match, \"phrase\" matches exactly, -word leaves one out, \
+          a OR b matches either. from:, in:, server:, is:edited, is:deleted, is:dm, is:bot, \
+          is:me, has:link, has:media, has:embed, has:sticker, before:, after: and during: \
+          (YYYY-MM-DD).",
+         TextStyle::Muted,
+      ),
+   ];
+   add(body, group("Search options", search_options));
+   add(
+      body,
+      choices(
+         b,
+         "Order",
+         &[
+            ("", "Newest first"),
+            ("oldest", "Oldest first"),
+            ("author", "By author"),
+            ("channel", "By channel"),
+            ("longest", "Longest text first"),
+         ],
+         &filter.sort,
+         Act::Sort,
+      ),
+   );
+   add(
+      body,
+      group("Save this search", vec![
+         b.input(Act::Field(Field::SaveName), &history.save, "Name"),
+         b.action("Save search", Act::Save),
+      ]),
+   );
+   let list = saved();
+   let mut rows = list
+      .iter()
+      .enumerate()
+      .map(|(index, saved)| b.link(&format!("{}\n{}", saved.name, summary(&saved.filter)), Act::Saved(index)))
+      .collect::<Vec<_>>();
+   if rows.is_empty() {
+      rows.push(label("No saved searches yet", TextStyle::Muted));
+   }
+   add(body, group("Saved searches", rows));
+}
+
 fn history_body(b: &mut Builder, history: &History) -> Option<Node> {
-   let body = column(Space::Md)?;
+   let body = column(Space::Lg)?;
    let filter = &history.filter;
    let options = crate::opts();
    let regex = pattern(filter);
@@ -839,161 +1022,23 @@ fn history_body(b: &mut Builder, history: &History) -> Option<Node> {
       add(&body, colored("Not a valid regular expression.", TextStyle::Muted, Some(RED)));
    }
    let count = active_filters(filter);
-   let mut toggle_label = if history.expanded {
+   let toggle = if history.expanded {
       "Hide filters".to_owned()
    } else {
       "Filters and saved searches".to_owned()
    };
-   if count > 0 {
-      toggle_label.push_str(&format!(" · {count} filters on"));
-   }
-   let top_row = row()?;
-   add(&top_row, b.button(&toggle_label, Act::Filters, ButtonStyle::Secondary, history.expanded));
+   let toggle = if count > 0 {
+      format!("{toggle}\n{count} filters on")
+   } else {
+      toggle
+   };
+   let mut top_rows = vec![b.link(&toggle, Act::Filters)];
    if count > 0 || !filter.query.is_empty() {
-      add(&top_row, b.button("Clear search and filters", Act::Clear, ButtonStyle::Ghost, false));
+      top_rows.push(b.action("Clear search and filters", Act::Clear));
    }
-   add(&body, Some(top_row));
-
+   add(&body, group("", top_rows));
    if history.expanded {
-      add(
-         &body,
-         choices(
-            b,
-            "Event",
-            &[("", "Edited and deleted"), ("edited", "Edited"), ("deleted", "Deleted")],
-            &filter.kind,
-            Act::Kind,
-         ),
-      );
-      add(
-         &body,
-         choices(
-            b,
-            "When",
-            &[
-               ("", "Any time"),
-               ("hour", "Last hour"),
-               ("today", "Today"),
-               ("day", "Last 24 hours"),
-               ("week", "Last 7 days"),
-               ("month", "Last 30 days"),
-               ("custom", "Between dates"),
-            ],
-            &filter.range,
-            Act::Range,
-         ),
-      );
-      if filter.range == "custom" {
-         let dates = row()?;
-         add(&dates, b.input(Act::Field(Field::From), &filter.from, "From date (YYYY-MM-DD)"));
-         add(&dates, b.input(Act::Field(Field::To), &filter.to, "To date (YYYY-MM-DD)"));
-         add(&body, Some(dates));
-         if let Some(error) = date_error(filter) {
-            add(&body, colored(error, TextStyle::Muted, Some(RED)));
-         }
-      }
-      add(
-         &body,
-         choices(
-            b,
-            "Where",
-            &[("", "Everywhere"), ("servers", "Servers only"), ("dms", "Direct messages and groups")],
-            &filter.place,
-            Act::Place,
-         ),
-      );
-      add(
-         &body,
-         choices(
-            b,
-            "Sent by",
-            &[
-               ("", "Anyone"),
-               ("people", "People only (no bots)"),
-               ("bots", "Bots only"),
-               ("me", "Only my messages"),
-               ("others", "Everyone but me"),
-            ],
-            &filter.sender,
-            Act::Sender,
-         ),
-      );
-      let mut must = vec![
-         ("text", "Has text"),
-         ("notext", "No text (only media or embeds)"),
-         ("link", "Has a link"),
-         ("media", "Has a photo, video or file"),
-         ("embed", "Has an embed"),
-         ("sticker", "Has a sticker"),
-         ("ping", "Pings me"),
-         ("everyone", "Pings @everyone or @here"),
-         ("reply", "Is a reply"),
-      ];
-      if filter.kind != "deleted" {
-         must.push(("textChanged", "Text changed in the edit"));
-      }
-      let toggles = must
-         .into_iter()
-         .map(|(what, text)| b.toggle(text, Act::Has(what), filter.has.iter().any(|has| has == what)))
-         .collect();
-      add(&body, group("The message must", toggles));
-      let fields = vec![
-         b.input(Act::Field(Field::Author), &filter.author, "Authors: names or IDs, !name leaves out"),
-         b.input(Act::Field(Field::Channel), &filter.channel, "Channels: names or IDs"),
-         b.input(Act::Field(Field::Server), &filter.server, "Servers: names or IDs"),
-      ];
-      add(&body, group("Authors, channels and servers", fields));
-      let search_options = vec![
-         b.toggle("Match case", Act::Case, filter.case_sensitive),
-         b.toggle("Whole words only", Act::Word, filter.whole_word && !filter.regex),
-         b.toggle("Regular expression", Act::Regex, filter.regex),
-         label(
-            "Search tips: all words must match, \"phrase\" matches exactly, -word leaves out, a OR b \
-             matches either. Fields: from:, in:, server:, is:edited|deleted|dm|server|bot|me|reply|ping, \
-             has:link|media|embed|sticker|reply|ping, before:, after:, during: (YYYY-MM-DD).",
-            TextStyle::Muted,
-         ),
-      ];
-      add(&body, group("Search options", search_options));
-      add(
-         &body,
-         choices(
-            b,
-            "Order",
-            &[
-               ("", "Newest first"),
-               ("oldest", "Oldest first"),
-               ("author", "By author"),
-               ("channel", "By channel"),
-               ("longest", "Longest text first"),
-            ],
-            &filter.sort,
-            Act::Sort,
-         ),
-      );
-      let save_row = row()?;
-      add(&save_row, b.input(Act::Field(Field::SaveName), &history.save, "Save this search"));
-      add(&save_row, b.button("Save search", Act::Save, ButtonStyle::Primary, false));
-      let mut saved_rows = vec![Some(save_row)];
-      let list = saved();
-      if list.is_empty() {
-         saved_rows.push(label("No saved searches yet", TextStyle::Muted));
-      }
-      for (index, saved) in list.iter().enumerate() {
-         let line = row()?;
-         let summary = if saved.filter.query.is_empty() {
-            "Tap to apply".to_owned()
-         } else {
-            saved.filter.query.clone()
-         };
-         add(
-            &line,
-            b.button(&format!("{} · {summary}", saved.name), Act::Apply(index), ButtonStyle::Secondary, false),
-         );
-         add(&line, b.button("Remove", Act::Unsave(index), ButtonStyle::Danger, false));
-         saved_rows.push(Some(line));
-      }
-      add(&body, group("Saved searches", saved_rows));
+      filter_groups(b, &body, history);
    }
 
    let mut matched = history
@@ -1018,11 +1063,15 @@ fn history_body(b: &mut Builder, history: &History) -> Option<Node> {
             (format!("#{}", context.channel(item)), Act::ByChannel(item.channel))
          }
       }));
-      let pills = row()?;
-      for (name, count, act) in authors.into_iter().chain(places) {
-         add(&pills, b.pill(&format!("{name} · {count}"), act, false));
-      }
-      add(&body, group("In these results", vec![Some(pills)]));
+      let rows = authors
+         .into_iter()
+         .chain(places)
+         .map(|(name, count, act)| {
+            let noun = if count == 1 { "entry" } else { "entries" };
+            b.action(&format!("{name}\n{count} {noun}"), act)
+         })
+         .collect();
+      add(&body, group("In these results", rows));
    }
 
    let edited = history.items.iter().filter(|item| !item.deleted).count();
@@ -1032,54 +1081,31 @@ fn history_body(b: &mut Builder, history: &History) -> Option<Node> {
       if history.items.is_empty() {
          rows.push(label("Nothing logged yet", TextStyle::Body));
       } else {
-         rows.push(label("No matching entries", TextStyle::Body));
-         rows.push(label("Try fewer filters, or clear them.", TextStyle::Muted));
+         rows.push(label("No matching entries. Try fewer filters, or clear them.", TextStyle::Muted));
       }
    }
    for item in matched.iter().take(history.shown) {
-      let entry = column(Space::Xs)?;
       let kind = if item.deleted { "Deleted" } else { "Edited" };
       let place = if item.guild.is_none() {
          "Direct message".to_owned()
       } else {
-         let server = context.server(item);
-         format!("#{} · {server}", context.channel(item))
+         format!("#{} · {}", context.channel(item), context.server(item))
       };
-      add(
-         &entry,
-         colored(
-            &format!("@{} · {kind}", item.name),
-            TextStyle::Label,
-            Some(if item.deleted {
-               crate::hex(&crate::colors().get(ColorSlot::DeletedMessage)).unwrap_or(RED)
-            } else {
-               crate::hex(&crate::colors().get(ColorSlot::EditedMessage)).unwrap_or(0x00A0_A3AA)
-            }),
+      let text = crate::shorten(&item.before.replace('\n', " "), 160);
+      rows.push(b.link(
+         &format!(
+            "@{} · {kind}\n{} {} · {place} · {text}",
+            item.name,
+            time::date(item.at),
+            options.clock(item.at)
          ),
-      );
-      add(
-         &entry,
-         label(
-            &format!("{} {} · {place}", time::date(item.at), options.clock(item.at)),
-            TextStyle::Muted,
-         ),
-      );
-      add(&entry, label(&crate::shorten(&item.before, 300), TextStyle::Body));
-      if let Some(after) = &item.after {
-         add(&entry, label(&format!("→ {}", crate::shorten(after, 300)), TextStyle::Muted));
-      }
-      let actions = row()?;
-      add(&actions, b.button("Details", Act::Details(item.id, item.at), ButtonStyle::Secondary, false));
-      add(&actions, b.button("Jump to message", Act::Jump(item.id), ButtonStyle::Ghost, false));
-      add(&entry, Some(actions));
-      rows.push(Some(entry));
+         Act::Details(item.id, item.at),
+      ));
    }
    if matched.len() > history.shown {
-      rows.push(b.button(
+      rows.push(b.action(
          &format!("Show more ({} left)", matched.len() - history.shown),
          Act::More,
-         ButtonStyle::Secondary,
-         false,
       ));
    }
    add(
@@ -1098,14 +1124,15 @@ fn history_body(b: &mut Builder, history: &History) -> Option<Node> {
 
 fn diff_body(id: u64) -> Option<Node> {
    let versions = crate::versions(id);
-   let body = column(Space::Md)?;
+   let body = column(Space::Lg)?;
    add(
       &body,
       label("Removed text is red, added text is green.", TextStyle::Muted),
    );
    for (index, pair) in versions.windows(2).enumerate() {
+      let version = column(Space::Sm)?;
       add(
-         &body,
+         &version,
          label(&format!("Version {} → {}", index + 1, index + 2), TextStyle::Heading),
       );
       let line = node(
@@ -1124,33 +1151,46 @@ fn diff_body(id: u64) -> Option<Node> {
          };
          add(&line, colored(text, TextStyle::Body, color));
       }
-      add(&body, Some(line));
+      add(&version, Some(line));
+      add(&body, Some(version));
    }
    Some(body)
 }
 
-fn colors_body(b: &mut Builder, drafts: &[String; 5]) -> Option<Node> {
+fn colors_body(b: &mut Builder, slot: Option<ColorSlot>, drafts: &[String; 5]) -> Option<Node> {
    let body = column(Space::Lg)?;
    let colors = crate::colors();
-   for (slot, draft) in ColorSlot::ALL.into_iter().zip(drafts) {
-      let current = colors.get(slot);
-      let pills = row()?;
-      add(&pills, b.pill("Default", Act::Preset(slot, slot.fallback()), current == slot.fallback()));
-      for (name, value) in PRESETS {
-         add(&pills, b.pill(name, Act::Preset(slot, value), current == value && value != slot.fallback()));
-      }
-      let custom = row()?;
-      add(&custom, b.input(Act::Hex(slot), draft, "Custom color (HEX)"));
-      add(&custom, b.button("Use this color", Act::UseHex(slot), ButtonStyle::Primary, false));
-      add(
-         &body,
-         group(slot.title(), vec![
-            colored(&current, TextStyle::Label, crate::hex(&current)),
-            Some(pills),
-            Some(custom),
-         ]),
-      );
+   let Some(slot) = slot else {
+      let rows = ColorSlot::ALL
+         .into_iter()
+         .map(|slot| b.link(&format!("{}\n{}", slot.title(), colors.get(slot)), Act::Slot(Some(slot))))
+         .collect();
+      add(&body, group("Colors", rows));
+      return Some(body);
+   };
+   let current = colors.get(slot);
+   let mut rows = vec![b.radio(
+      &format!("Default\n{}", slot.fallback()),
+      Act::Preset(slot, slot.fallback()),
+      current == slot.fallback(),
+   )];
+   for (name, value) in PRESETS {
+      rows.push(b.radio(
+         &format!("{name}\n{value}"),
+         Act::Preset(slot, value),
+         current == value && value != slot.fallback(),
+      ));
    }
+   add(&body, group(slot.title(), rows));
+   let index = ColorSlot::ALL.iter().position(|known| *known == slot).unwrap_or(0);
+   add(
+      &body,
+      group("Custom color (HEX)", vec![
+         b.input(Act::Hex(slot), &drafts[index], "#RRGGBB"),
+         b.action("Use this color", Act::UseHex(slot)),
+      ]),
+   );
+   add(&body, group("", vec![b.action("Back to colors", Act::Slot(None))]));
    Some(body)
 }
 
@@ -1158,16 +1198,19 @@ fn ignored_body(b: &mut Builder) -> Option<Node> {
    let body = column(Space::Lg)?;
    add(
       &body,
-      label(
+      group("Logger exclusions", vec![label(
          "Ignored users are skipped in every chat. Ignored DMs, channels and servers are skipped \
           as a whole. Tap an item to stop ignoring it.",
          TextStyle::Muted,
-      ),
+      )]),
    );
-   let here = row()?;
-   add(&here, b.button("Ignore the open channel", Act::IgnoreHere(false), ButtonStyle::Secondary, false));
-   add(&here, b.button("Ignore its server", Act::IgnoreHere(true), ButtonStyle::Secondary, false));
-   add(&body, Some(here));
+   add(
+      &body,
+      group("Ignore here", vec![
+         b.action("Ignore the open chat", Act::IgnoreHere(false)),
+         b.action("Ignore its server", Act::IgnoreHere(true)),
+      ]),
+   );
    let targets = IGNORED.with_borrow(Clone::clone);
    let users = targets.iter().filter(|target| target.scope == "user").count();
    for (scope, title) in [
@@ -1180,11 +1223,9 @@ fn ignored_body(b: &mut Builder) -> Option<Node> {
          .iter()
          .filter(|target| target.scope == scope)
          .map(|target| {
-            b.button(
-               &format!("{} · {} · tap to stop ignoring", target.name, target.id),
+            b.action(
+               &format!("{}\n{} · tap to stop ignoring", target.name, target.id),
                Act::Unignore(target.id),
-               ButtonStyle::Secondary,
-               false,
             )
          })
          .collect::<Vec<_>>();
@@ -1210,22 +1251,25 @@ fn ignored_body(b: &mut Builder) -> Option<Node> {
 }
 
 fn servers_body(b: &mut Builder, all: &[(u64, String)], search: &str) -> Option<Node> {
-   let body = column(Space::Md)?;
+   let body = column(Space::Lg)?;
    let search = search.trim().to_lowercase();
    let shown = all
       .iter()
       .filter(|(_, name)| search.is_empty() || name.to_lowercase().contains(&search))
       .collect::<Vec<_>>();
    let picked = SERVERS.with_borrow(Clone::clone);
-   let actions = row()?;
-   add(&actions, b.button("Select all", Act::SelectAll, ButtonStyle::Secondary, false));
    let clear = if search.is_empty() {
       "Clear"
    } else {
       "Clear shown"
    };
-   add(&actions, b.button(clear, Act::ClearShown, ButtonStyle::Secondary, false));
-   add(&body, Some(actions));
+   add(
+      &body,
+      group("", vec![
+         b.action("Select all", Act::SelectAll),
+         b.action(clear, Act::ClearShown),
+      ]),
+   );
    let logged = all.iter().filter(|(id, _)| picked.contains(id)).count();
    let mut rows = shown
       .iter()
@@ -1248,7 +1292,7 @@ fn servers_body(b: &mut Builder, all: &[(u64, String)], search: &str) -> Option<
    Some(body)
 }
 
-/// Changes the open History's filter and draws it again.
+/// Changes the open History and draws it again.
 fn with_history(change: impl FnOnce(&mut History)) {
    OPEN.with_borrow_mut(|open| {
       if let Some(Open {
@@ -1307,6 +1351,45 @@ fn save_search() {
    toast("Search saved");
 }
 
+/// Apply or remove saved search `index`, as the user picks.
+async fn saved_search(index: usize) {
+   let Some(search) = saved().into_iter().nth(index) else {
+      return;
+   };
+   let picked = choose(Some(search.name.clone()), Some(summary(&search.filter)), vec![
+      Choice {
+         label:  "Apply".to_owned(),
+         icon:   None,
+         danger: false,
+      },
+      Choice {
+         label:  "Remove".to_owned(),
+         icon:   None,
+         danger: true,
+      },
+      Choice {
+         label:  "Cancel".to_owned(),
+         icon:   None,
+         danger: false,
+      },
+   ])
+   .await;
+   match picked {
+      Some(0) => with_history(|history| {
+         history.filter = search.filter;
+         history.shown = PAGE_SIZE;
+         history.expanded = false;
+      }),
+      Some(1) => {
+         let mut list = saved();
+         list.retain(|kept| kept.name != search.name);
+         store_saved(&list);
+         redraw();
+      },
+      _ => {},
+   }
+}
+
 async fn ignore_here(server: bool) {
    let place = current_place();
    let target = if server {
@@ -1343,6 +1426,56 @@ async fn ignore_here(server: bool) {
    redraw();
 }
 
+/// Adds or takes away every server the search shows.
+fn select_shown(select: bool) {
+   let shown = OPEN.with_borrow(|open| match open.as_ref().map(|open| &open.view) {
+      Some(View::Servers { all, search }) => {
+         let search = search.trim().to_lowercase();
+         all.iter()
+            .filter(|(_, name)| search.is_empty() || name.to_lowercase().contains(&search))
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>()
+      },
+      _ => Vec::new(),
+   });
+   SERVERS.with_borrow_mut(|servers| {
+      for id in shown {
+         if select {
+            servers.insert(id);
+         } else {
+            servers.remove(&id);
+         }
+      }
+   });
+   crate::save_servers();
+   redraw();
+}
+
+fn use_hex(slot: ColorSlot) {
+   let draft = OPEN.with_borrow(|open| match open.as_ref().map(|open| &open.view) {
+      Some(View::Colors { drafts, .. }) => ColorSlot::ALL
+         .iter()
+         .position(|known| *known == slot)
+         .map(|index| drafts[index].trim().to_owned()),
+      _ => None,
+   });
+   let Some(draft) = draft else {
+      return;
+   };
+   let draft = if draft.starts_with('#') {
+      draft
+   } else {
+      format!("#{draft}")
+   };
+   if crate::hex(&draft).is_none() {
+      toast("Enter a color as #RRGGBB");
+      return;
+   }
+   crate::COLORS.with_borrow_mut(|colors| colors.set(slot, draft.to_ascii_uppercase()));
+   crate::save_colors();
+   redraw();
+}
+
 async fn act(act: Act, toggled: Option<bool>) {
    match act {
       Act::Kind(value) => with_history(|history| history.filter.kind = value.to_owned()),
@@ -1367,68 +1500,38 @@ async fn act(act: Act, toggled: Option<bool>) {
       Act::Clear => with_history(|history| {
          let kind = std::mem::take(&mut history.filter.kind);
          history.filter = HistoryFilter {
-            query: history.filter.query.clone(),
             kind,
             ..HistoryFilter::default()
          };
          history.shown = PAGE_SIZE;
       }),
       Act::Save => save_search(),
-      Act::Apply(index) => {
-         if let Some(saved) = saved().into_iter().nth(index) {
-            with_history(|history| {
-               history.filter = saved.filter;
-               history.shown = PAGE_SIZE;
-            });
-         }
-      },
-      Act::Unsave(index) => {
-         let mut list = saved();
-         if index < list.len() {
-            list.remove(index);
-            store_saved(&list);
-         }
-         redraw();
-      },
+      Act::Saved(index) => saved_search(index).await,
       Act::ByAuthor(name) => with_history(|history| history.filter.author = name),
       Act::ByChannel(channel) => with_history(|history| match channel {
          Some(channel) => history.filter.channel = channel.to_string(),
          None => history.filter.place = "dms".to_owned(),
       }),
       Act::Details(id, at) => crate::show_details(id, Some(at)).await,
-      Act::Jump(id) => crate::jump(id).await,
       Act::More => with_history(|history| history.shown += PAGE_SIZE),
+      Act::Slot(picked) => {
+         OPEN.with_borrow_mut(|open| {
+            if let Some(Open {
+               view: View::Colors { slot, .. },
+               ..
+            }) = open.as_mut()
+            {
+               *slot = picked;
+            }
+         });
+         redraw();
+      },
       Act::Preset(slot, value) => {
          crate::COLORS.with_borrow_mut(|colors| colors.set(slot, value.to_owned()));
          crate::save_colors();
          redraw();
       },
-      Act::UseHex(slot) => {
-         let draft = OPEN.with_borrow(|open| match open.as_ref().map(|open| &open.view) {
-            Some(View::Colors(drafts)) => {
-               ColorSlot::ALL
-                  .iter()
-                  .position(|known| *known == slot)
-                  .map(|index| drafts[index].trim().to_owned())
-            },
-            _ => None,
-         });
-         let Some(draft) = draft else {
-            return;
-         };
-         let draft = if draft.starts_with('#') {
-            draft
-         } else {
-            format!("#{draft}")
-         };
-         if crate::hex(&draft).is_none() {
-            toast("Enter a color as #RRGGBB");
-            return;
-         }
-         crate::COLORS.with_borrow_mut(|colors| colors.set(slot, draft.to_ascii_uppercase()));
-         crate::save_colors();
-         redraw();
-      },
+      Act::UseHex(slot) => use_hex(slot),
       Act::Unignore(id) => {
          crate::unignore(id);
          redraw();
@@ -1452,33 +1555,6 @@ async fn act(act: Act, toggled: Option<bool>) {
    }
 }
 
-/// Adds or takes away every server the search shows.
-fn select_shown(select: bool) {
-   {
-         let shown = OPEN.with_borrow(|open| match open.as_ref().map(|open| &open.view) {
-            Some(View::Servers { all, search }) => {
-               let search = search.trim().to_lowercase();
-               all.iter()
-                  .filter(|(_, name)| search.is_empty() || name.to_lowercase().contains(&search))
-                  .map(|(id, _)| *id)
-                  .collect::<Vec<_>>()
-            },
-            _ => Vec::new(),
-         });
-         SERVERS.with_borrow_mut(|servers| {
-            for id in shown {
-               if select {
-                  servers.insert(id);
-               } else {
-                  servers.remove(&id);
-               }
-            }
-         });
-         crate::save_servers();
-         redraw();
-   }
-}
-
 /// Text typed in a field of the body, kept without a redraw so it keeps focus.
 fn typed(act: &Act, text: String) {
    OPEN.with_borrow_mut(|open| {
@@ -1494,7 +1570,7 @@ fn typed(act: &Act, text: String) {
             Field::To => history.filter.to = text,
             Field::SaveName => history.save = text,
          },
-         (Act::Hex(slot), View::Colors(drafts)) => {
+         (Act::Hex(slot), View::Colors { drafts, .. }) => {
             if let Some(index) = ColorSlot::ALL.iter().position(|known| known == slot) {
                drafts[index] = text;
             }
@@ -1543,11 +1619,12 @@ pub async fn event(tag: u32, event: Event) {
       Event::Input(text) => typed(&found, text),
       Event::Submit(text) => {
          typed(&found, text);
-         // A typed filter applies once it is submitted.
-         if matches!(found, Act::Field(field) if !matches!(field, Field::SaveName)) {
-            with_history(|history| history.shown = PAGE_SIZE);
-         } else if let Act::Hex(slot) = found {
-            act(Act::UseHex(slot), None).await;
+         match found {
+            // A typed filter applies once it is submitted.
+            Act::Field(Field::SaveName) => save_search(),
+            Act::Field(_) => with_history(|history| history.shown = PAGE_SIZE),
+            Act::Hex(slot) => use_hex(slot),
+            _ => {},
          }
       },
       _ => {},

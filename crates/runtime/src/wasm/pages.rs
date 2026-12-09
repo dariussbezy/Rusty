@@ -120,6 +120,7 @@ fn kind(data: &NodeData) -> PageKind {
          PageKind::Column {
             gap:   stack.gap.into(),
             align: stack.align.into(),
+            wrap:  stack.wrap,
          }
       },
       ui::Component::Text(text) => {
