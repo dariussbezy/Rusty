@@ -122,7 +122,11 @@ jobs:
             .
             plugins
           save-if: true
-      - run: sudo apt-get update && sudo apt-get install -y binaryen
+      # plugin-pack passes wasm-opt flags newer than Ubuntu's binaryen knows.
+      - shell: bash
+        run: |
+          curl -fsSL https://github.com/WebAssembly/binaryen/releases/download/version_124/binaryen-version_124-x86_64-linux.tar.gz | tar xz
+          echo "WASM_OPT=$PWD/binaryen-version_124/bin/wasm-opt" >> "$GITHUB_ENV"
       - shell: bash
         run: |
           set -o pipefail
