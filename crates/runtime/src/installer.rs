@@ -281,6 +281,8 @@ fn module_line(line: &str) -> bool {
 pub struct Installed {
    pub name:     String,
    pub replaced: Replaced,
+   /// What the plugin scanner found worth knowing that did not block it.
+   pub cautions: Vec<&'static str>,
 }
 
 #[derive(Debug, PartialEq, Eq)]

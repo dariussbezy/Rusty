@@ -63,6 +63,7 @@ pub mod store;
 pub mod traffic;
 pub mod update;
 pub mod wasm;
+pub mod scan;
 mod zipped;
 
 pub use platform::{
@@ -156,6 +157,8 @@ pub enum Error {
    PluginFile { name: String },
    #[error("{name}: {error}")]
    PluginZip { name: String, error: String },
+   #[error("the plugin scanner blocked {name}: it {why}")]
+   Unsafe { name: String, why: String },
    #[error("{name}: the download is a web page, not a plugin")]
    PluginPage { name: String },
    #[error("{name}: the download is JSON data, not a plugin")]
@@ -956,13 +959,32 @@ fn add(
 ) -> Result<installer::Installed, Error> {
    native::forget(&name);
    let bytes = payload(&name, bytes)?;
+   let findings = scan::scan(&bytes);
+   if scan::worst(&findings) == Some(scan::Level::Danger) && !scan::take_allowed(&name) {
+      let why = findings
+         .iter()
+         .filter(|finding| finding.level == scan::Level::Danger)
+         .map(|finding| finding.what)
+         .collect::<Vec<_>>()
+         .join("; ");
+      return Err(Error::Unsafe { name, why });
+   }
+   let cautions = findings
+      .iter()
+      .filter(|finding| finding.level == scan::Level::Caution)
+      .map(|finding| finding.what)
+      .collect::<Vec<_>>();
    let previous = plugins().into_iter().find(|plugin| plugin.name == name);
    if bytes.starts_with(WASM_MAGIC) {
       {
          let replaced = installer::Replaced::of(previous.as_ref(), wasm::version_of(&bytes));
          save_wasm(&name, bytes)?;
          repos::record(&name, repo);
-         return Ok(installer::Installed { name, replaced });
+         return Ok(installer::Installed {
+            name,
+            replaced,
+            cautions,
+         });
       }
    }
    let source = String::from_utf8(bytes).map_err(|_| {
@@ -974,7 +996,11 @@ fn add(
    let replaced = installer::Replaced::of(previous.as_ref(), Header::from(source.as_str()).version);
    save_source(&name, source)?;
    repos::record(&name, repo);
-   Ok(installer::Installed { name, replaced })
+   Ok(installer::Installed {
+      name,
+      replaced,
+      cautions,
+   })
 }
 
 /// Loads a wasm component as plugin `name` and writes it to

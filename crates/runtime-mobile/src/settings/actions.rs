@@ -15,6 +15,7 @@ use crate::settings::{
    Field,
    Job,
    LOG_QUEUED,
+   Listing,
    Overlay,
    Press,
    ReloadFor,
@@ -397,6 +398,17 @@ fn press(pressed: Press) {
    }
 }
 
+/// Asks whether to install `listing` anyway when the scanner blocked it.
+fn blocked(result: &Result<Installed, phoenix_runtime::Error>, listing: Listing) -> bool {
+   let Err(phoenix_runtime::Error::Unsafe { why, .. }) = result else {
+      return false;
+   };
+   log::warn!("the plugin scanner blocked an install: it {why}");
+   why.clone_into(&mut super::BLOCKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+   settings().overlay = Some(Overlay::ConfirmUnsafe(listing));
+   true
+}
+
 /// What the open dialog's confirm button does.
 fn confirm(overlay: Overlay) {
    match overlay {
@@ -405,6 +417,21 @@ fn confirm(overlay: Overlay) {
             toast("That plugin is no longer listed");
             return;
          };
+         let result = phoenix_runtime::update::install_item(&item);
+         if blocked(&result, listing) {
+            return;
+         }
+         if let Ok(done) = &result {
+            settings().browse_kept.push(done.name.clone());
+         }
+         installed(result, &layout::display_name(&item.name));
+      },
+      Overlay::ConfirmUnsafe(listing) => {
+         let Some((item, _)) = layout::listing(listing) else {
+            toast("That plugin is no longer listed");
+            return;
+         };
+         phoenix_runtime::scan::allow_once(&item.name);
          let result = phoenix_runtime::update::install_item(&item);
          if let Ok(done) = &result {
             settings().browse_kept.push(done.name.clone());
@@ -421,6 +448,9 @@ fn confirm(overlay: Overlay) {
             return;
          };
          let result = phoenix_runtime::update::install_version(&item, &version);
+         if blocked(&result, listing) {
+            return;
+         }
          if let Ok(done) = &result {
             settings().browse_kept.push(done.name.clone());
          }
@@ -464,7 +494,8 @@ fn confirm(overlay: Overlay) {
       | Overlay::ListingDetails(_)
       | Overlay::Filters(_)
       | Overlay::RepoOptions(_)
-      | Overlay::Updates => {},
+      | Overlay::Updates
+      | Overlay::Authors(_) => {},
    }
 }
 
@@ -558,6 +589,10 @@ fn restore_repo() {
 /// Toasts an install's outcome.
 fn installed(result: Result<Installed, phoenix_runtime::Error>, from: &str) {
    match result {
+      Ok(installed) if !installed.cautions.is_empty() => {
+         log::warn!("{installed} from {from}; the scanner notes it {:?}", installed.cautions);
+         toast(&format!("{installed}. Scanner: it {}", installed.cautions.join("; ")));
+      },
       Ok(installed) => {
          log::info!("{installed} from {from}");
          toast(&format!("{installed}"));

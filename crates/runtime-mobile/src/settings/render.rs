@@ -391,8 +391,16 @@ impl Settings {
             self.overlay = Some(overlay);
             self.rerender_all(None)
          },
-         Job::Press(Press::CloseOverlay | Press::Confirm(_)) => {
+         Job::Press(Press::CloseOverlay) => {
             self.overlay = None;
+            self.rerender_all(None)
+         },
+         // A confirm may open the next dialog (the scanner's warning), which
+         // stays.
+         Job::Press(Press::Confirm(confirmed)) => {
+            if self.overlay == Some(confirmed) {
+               self.overlay = None;
+            }
             self.rerender_all(None)
          },
          Job::Press(Press::ToggleFilter(filter)) => {

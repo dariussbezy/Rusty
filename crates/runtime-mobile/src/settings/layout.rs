@@ -1946,6 +1946,29 @@ pub fn overlay(overlay: Overlay, plugins: &[PluginInfo], filters: &Filters) -> O
             .map(|repo| repo_options_sheet(index, &repo.label(), list.len()))
       },
       Overlay::Authors(of) => authors_sheet(of, &people_of(of, plugins)),
+      Overlay::ConfirmUnsafe(listing) => {
+         let (item, _) = self::listing(listing)?;
+         let name = display_name(&item.name);
+         let why = super::BLOCKED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+         Some(alert(
+            &format!("{name} looks unsafe"),
+            vec![text_fill(
+               &format!(
+                  "Rusty's plugin scanner found that it {why}. Install it only if you trust                    who made it."
+               ),
+               16.0,
+               500,
+               Color::Muted.argb(),
+            )],
+            vec![
+               alert_button("Install anyway", Variant::Destructive, Press::Confirm(overlay)),
+               alert_button("Cancel", Variant::Secondary, Press::CloseOverlay),
+            ],
+         ))
+      },
       Overlay::ConfirmVersion(listing, at) => {
          let (item, _) = self::listing(listing)?;
          let (version, _) = item.versions.get(usize::from(at))?;

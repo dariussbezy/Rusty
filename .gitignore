@@ -52,6 +52,8 @@
 !docs/
 !docs/phoenix-*.json
 !docs/phoenix-*.md
+!docs/plugins/
+!docs/plugins/*.md
 
 !wit/
 !wit/*.wit

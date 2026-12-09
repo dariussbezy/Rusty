@@ -147,7 +147,13 @@ enum Overlay {
    /// Installs one version of a listing, by its place in
    /// [`phoenix_runtime::update::Listed::versions`].
    ConfirmVersion(Listing, u16),
+   /// The plugin scanner blocked a listing; installing it anyway is the
+   /// user's call. What it found is in [`BLOCKED`].
+   ConfirmUnsafe(Listing),
 }
+
+/// What the plugin scanner found in the install it last blocked.
+static BLOCKED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
 /// What a reload would apply, for the dialog's text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
