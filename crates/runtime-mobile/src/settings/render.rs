@@ -386,7 +386,6 @@ impl Settings {
             self.overlay = None;
             self.rerender_all(None)
          },
-         Job::Press(Press::ReloadDiscord) => Vec::new(),
          Job::Press(Press::Show(overlay)) => {
             self.overlay = Some(overlay);
             self.rerender_all(None)
@@ -585,15 +584,6 @@ impl Settings {
             ("Discord update".to_owned(), sections)
          },
       }
-   }
-
-   fn build_sections(&mut self, sections: &mut [Tree], ops: &mut Vec<Op>) -> (Vec<i32>, Vec<i32>) {
-      let roots = sections
-         .iter_mut()
-         .map(|section| self.build(section, None, ops))
-         .collect();
-      let ids = sections.iter().flat_map(Tree::ids).collect();
-      (roots, ids)
    }
 
    /// Rebuilds every open page. The switches `flipped` targets spring from

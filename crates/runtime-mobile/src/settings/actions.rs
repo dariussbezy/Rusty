@@ -250,11 +250,6 @@ fn press(pressed: Press) {
             toast(&format!("Couldn't open it: {err}"));
          }
       },
-      Press::ReloadDiscord => {
-         if let Err(err) = crate::relaunch() {
-            toast(&format!("Couldn't reload Discord: {err}"));
-         }
-      },
       Press::ToggleRepo(index) => {
          if let Some(repo) = repos::list().into_iter().nth(index)
             && let Err(err) = repos::set_enabled(&repo.url, !repos::enabled(&repo.url))

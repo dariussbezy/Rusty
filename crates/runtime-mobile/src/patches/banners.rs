@@ -51,6 +51,7 @@ pub enum BannerAction {
    /// Opens the site, where iOS users patch a new IPA.
    OpenSite,
    /// Opens Settings on the Discord update page.
+   #[cfg_attr(not(target_os = "android"), expect(dead_code, reason = "only Android's Discord updater uses it"))]
    OpenDiscordUpdate,
    JsCallback,
 }
@@ -600,6 +601,7 @@ fn banner_dismiss(id: u32) -> Draft {
 }
 
 /// Whether a banner shows or waits to, since a new one replaces it.
+#[cfg_attr(not(target_os = "android"), expect(dead_code, reason = "only Android's Discord updater uses it"))]
 pub fn busy() -> bool {
    let patches = patches();
    !patches.banner_actions.is_empty() || !patches.banner_queue.pending.is_empty()

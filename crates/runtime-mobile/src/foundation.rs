@@ -42,16 +42,22 @@ unsafe extern "C" {}
 /// it passes no argument count.
 macro_rules! send {
    ($receiver:expr, $selector:literal $(, $arg:expr => $kind:ty)* ; $ret:ty) => {{
+      // A `send!` nested in another's arguments runs inside that one's unsafe
+      // block, where these blocks are redundant.
       // SAFETY: the signature matches the selector's Foundation declaration.
+      #[allow(unused_unsafe)]
       let send = unsafe {
          transmute::<unsafe extern "C" fn(), unsafe extern "C" fn(Id, Sel $(, $kind)*) -> $ret>(
             objc_msgSend,
          )
       };
       // SAFETY: a NUL-terminated selector name.
+      #[allow(unused_unsafe)]
       let selector = unsafe { sel_registerName(concat!($selector, "\0").as_ptr().cast()) };
       // SAFETY: the receiver is a live object of a class that has the selector.
-      unsafe { send($receiver, selector $(, $arg)*) }
+      #[allow(unused_unsafe)]
+      let sent = unsafe { send($receiver, selector $(, $arg)*) };
+      sent
    }};
 }
 

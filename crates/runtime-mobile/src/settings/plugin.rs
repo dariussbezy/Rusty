@@ -17,7 +17,6 @@ use crate::settings::{
       select_row,
       switch_row,
       text_field,
-      value_row,
    },
    tree::Tree,
 };

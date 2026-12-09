@@ -12,7 +12,6 @@ use crate::settings::{
       BLURPLE,
       GREEN,
       badge,
-      bar,
       card,
       column,
       divider,
@@ -223,38 +222,10 @@ fn discord_item() -> Option<Tree> {
          &subtitle,
          Some(pill(pill_text, Press::OpenDiscordUpdate)),
       )];
-      kids.extend(progress.map(|fraction| bar(fraction, 6.0, BLURPLE)));
+      kids.extend(progress.map(|fraction| super::cards::bar(fraction, 6.0, BLURPLE)));
       Some(column(12.0, kids))
    }
    #[cfg(not(target_os = "android"))]
    None
 }
 
-pub fn debug_section() -> Tree {
-   let debug_rows = vec![
-      switch_row(
-         None,
-         "Staff unlock",
-         Some(if cfg!(target_os = "ios") {
-            "Unlock Discord's staff settings and developer tools; relaunch Discord to apply"
-         } else {
-            "Grant the staff flag to unlock Discord experiments"
-         }),
-         phoenix_runtime::staff_enabled(),
-         Press::ToggleStaff,
-         Press::ToggleStaff,
-      ),
-      switch_row(
-         None,
-         "Remote debug shell",
-         Some(
-            "Listen on 127.0.0.1:4242 for ADB eval, logs & plugin hot-reload (adb forward \
-             tcp:4242 tcp:4242)",
-         ),
-         phoenix_runtime::remote_shell_enabled(),
-         Press::ToggleRemoteShell,
-         Press::ToggleRemoteShell,
-      ),
-   ];
-   section("Developer", debug_rows)
-}

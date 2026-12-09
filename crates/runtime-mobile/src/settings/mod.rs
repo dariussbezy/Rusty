@@ -202,8 +202,6 @@ enum Press {
    MoveRepo(usize, bool),
    RefreshRepo(usize),
    CopyRepoUrl(usize),
-   /// Reloads Discord: Android relaunches it, iOS closes it to reopen.
-   ReloadDiscord,
    /// Turns a repository on or off, by its index in
    /// [`phoenix_runtime::repos::list`].
    ToggleRepo(usize),
@@ -256,7 +254,9 @@ enum Press {
    /// The site, to get the update [`crate::update`] found.
    OpenSite,
    /// The page that updates Discord itself, and starting that update.
+   #[cfg_attr(not(target_os = "android"), expect(dead_code, reason = "only Android's Discord updater uses it"))]
    OpenDiscordUpdate,
+   #[cfg_attr(not(target_os = "android"), expect(dead_code, reason = "only Android's Discord updater uses it"))]
    StartDiscordUpdate,
    /// A progress bar's track, which reports its width for its fill's spring.
    Measure,

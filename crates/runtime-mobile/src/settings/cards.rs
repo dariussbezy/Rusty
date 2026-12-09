@@ -39,6 +39,7 @@ pub const SURFACE: i64 = 0x1497_979F;
 pub const TRACK: i64 = 0x1F97_979F;
 /// Damped past critical (2 * sqrt(200) is about 28.3), so a bar eases into
 /// each new width without overshooting and never moves back.
+#[cfg_attr(not(target_os = "android"), expect(dead_code, reason = "only Android's Discord updater uses it"))]
 const EASE: Spring = Spring {
    mass:      1.0,
    stiffness: 200.0,
@@ -176,6 +177,7 @@ pub fn heading(badge: Tree, title: &str, subtitle: &str, trailing: Option<Tree>)
 }
 
 /// A full-width button.
+#[cfg_attr(not(target_os = "android"), expect(dead_code, reason = "only Android's Discord updater uses it"))]
 pub fn button(text_value: &str, press: Press) -> Tree {
    pressable(
       vec![
@@ -231,6 +233,7 @@ fn pressable(mut props: Props, content: Tree, name: &str, press: Press) -> Tree 
 /// A bar filled `fraction` of the way in `color`. Once a track has reported
 /// its width, the fill has one in dp and springs to each new width on the
 /// host; until then it is two flex weights.
+#[cfg_attr(not(target_os = "android"), expect(dead_code, reason = "only Android's Discord updater uses it"))]
 pub fn bar(fraction: f64, height: f64, color: i64) -> Tree {
    let fill_props = |width: (Prop, Value)| {
       vec![
@@ -287,6 +290,7 @@ pub fn grow(mut tree: Tree) -> Tree {
    tree
 }
 
+#[cfg_attr(not(target_os = "android"), expect(dead_code, reason = "only Android's Discord updater uses it"))]
 pub fn fixed(mut tree: Tree, width: f64) -> Tree {
    tree.set(prop!("width"), Some(Value::F64(width)));
    tree
