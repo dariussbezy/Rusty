@@ -73,6 +73,7 @@ The bundled plugins live in [`plugins/`](plugins/). CI bundles them with esbuild
 | [`fix-embeds`](plugins/fix-embeds) | Rewrites X/Twitter, Instagram, TikTok, and custom links for working embeds |
 | [`keyword-notify`](https://github.com/sunbird-tools/plugins/tree/main/keyword-notify) | Notifies you when someone says one of your keywords or regexes in the servers you pick |
 | [`message-latency`](plugins/message-latency) | Marks messages that took long to send with a clock in their header |
+| [`adv-message-logger`](plugins/adv-message-logger) | Valenced's Adv. Message Logger: a journal of edited and deleted messages, kept in chat, with search, filters and Compare edits |
 | [`message-logger`](https://github.com/sunbird-tools/plugins/tree/main/message-logger) | Keeps deleted messages and edit history |
 | [`no-reply-mention`](plugins/no-reply-mention) | Stops your replies from pinging the person you reply to |
 | [`quick-delete`](plugins/quick-delete) | Adds a message action that deletes your message without asking to confirm |
