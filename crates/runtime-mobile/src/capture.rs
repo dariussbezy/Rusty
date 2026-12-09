@@ -111,11 +111,9 @@ pub fn next_part() -> Option<(usize, usize, String)> {
       match parts.last_mut() {
          Some(part) if part.len() + line.len() < PART => {
             part.push_str(line);
-            part.push('
-');
+            part.push('\n');
          },
-         _ => parts.push(format!("{line}
-")),
+         _ => parts.push(format!("{line}\n")),
       }
    }
    if parts.is_empty() {
