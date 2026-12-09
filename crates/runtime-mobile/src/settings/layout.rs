@@ -625,12 +625,8 @@ pub fn entry_section(plugins: &[PluginInfo]) -> Tree {
          &format!("{enabled} enabled"),
          Press::OpenPlugins,
       ),
-      nav_row(
-         "res://ic_mana_paint_palette",
-         "Themes",
-         crate::theming::colors().name,
-         Press::OpenThemes,
-      ),
+      // Valenced's Themes row shows no value, only the chevron.
+      button_row("Themes", "res://ic_mana_paint_palette", Some(Press::OpenThemes), true),
    ])
 }
 

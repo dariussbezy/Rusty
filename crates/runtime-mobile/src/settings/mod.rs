@@ -422,6 +422,7 @@ static SETTINGS: LazyLock<Mutex<Settings>> = LazyLock::new(|| {
          next:  SLOT_END,
          free:  Vec::new(),
          owned: HashMap::new(),
+         retired: HashSet::new(),
       },
       motion:         Vec::new(),
       remap:          Vec::new(),

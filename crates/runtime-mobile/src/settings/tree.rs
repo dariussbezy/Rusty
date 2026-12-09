@@ -154,6 +154,10 @@ pub struct SlotPool {
    pub next:  i32,
    pub free:  Vec<(i32, i32)>,
    pub owned: HashMap<i32, (i32, i32)>,
+   /// Nodes running Discord's own programs. The host still runs a deleted
+   /// one's exit on its slots, so they never go back to `free`: a view
+   /// reusing them while that exit ran froze Discord.
+   pub retired: std::collections::HashSet<i32>,
 }
 
 impl SlotPool {
@@ -179,8 +183,25 @@ impl SlotPool {
       self.owned.insert(node, (first, count));
    }
 
+   /// `count` slots no node used before, for a captured program, and owned
+   /// by `node` once it has an id ([`Self::own_once`]).
+   pub fn fresh(&mut self, count: i32) -> i32 {
+      self.next -= count;
+      self.next
+   }
+
+   /// Like [`Self::own`], for slots that never return to the pool.
+   pub fn own_once(&mut self, node: i32, first: i32, count: i32) {
+      self.owned.insert(node, (first, count));
+      self.retired.insert(node);
+   }
+
    pub fn release(&mut self, node: i32) {
-      if let Some(block) = self.owned.remove(&node) {
+      let block = self.owned.remove(&node);
+      if self.retired.remove(&node) {
+         return;
+      }
+      if let Some(block) = block {
          self.free.push(block);
       }
    }

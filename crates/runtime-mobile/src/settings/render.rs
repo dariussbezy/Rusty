@@ -114,7 +114,7 @@ impl Settings {
       let press = tree.press.or(inherited);
       let program = tree.program.map(|native| {
          let count = i32::try_from(native.slots.len()).unwrap_or(0);
-         let (first, _) = self.slots.reserve(count);
+         let first = self.slots.fresh(count);
          self
             .remap
             .push(native.slots.iter().copied().zip(first..).collect());
@@ -140,7 +140,7 @@ impl Settings {
          }
       }
       let enter = program.map(|(native, first, count)| {
-         self.slots.own(tree.id, first, count);
+         self.slots.own_once(tree.id, first, count);
          let mut words = native.enter.clone();
          for word in &mut words {
             *word = rebound(*word, &self.remap, None);
