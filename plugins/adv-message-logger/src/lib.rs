@@ -1726,7 +1726,7 @@ async fn jump(id: u64) {
       return;
    };
    let guild = match guild {
-      Some(guild) => guild,
+      Some(guild) => Some(guild),
       None => channel_guild(channel).await.flatten(),
    };
    let place = guild.map_or_else(|| "@me".to_owned(), |guild| guild.to_string());
