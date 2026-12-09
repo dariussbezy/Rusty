@@ -1359,7 +1359,7 @@ fn context_menu(title: &str, groups: Vec<Vec<SheetItem<'_>>>) -> Tree {
    const DANGER: i64 = 4_294_475_386;
    const DIVIDER: i64 = 530_028_447;
    const BAND: i64 = 0x3300_0000;
-   let line = |height: f64, color: i64, inset: f64| {
+   let line = |height: f64, color: i64, inset: f32| {
       node(
          ViewKind::View,
          vec![
