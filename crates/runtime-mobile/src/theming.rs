@@ -182,6 +182,20 @@ pub fn load() {
          }
       }
    }
+   #[cfg(target_os = "ios")]
+   {
+      let font = font();
+      if font != 0 && !disabled() {
+         let face = if font == 1 {
+            crate::ios_fonts::Face::System
+         } else {
+            crate::ios_fonts::Face::Imported
+         };
+         if let Err(err) = crate::ios_fonts::apply("rusty", face) {
+            log::warn!("themes: font: {err}");
+         }
+      }
+   }
 }
 
 #[must_use]
@@ -397,11 +411,18 @@ fn recolor_value(theme: &ColorTheme, value: &mut Value, cache: &mut HashMap<u32,
          *color = wrapped;
          new != old
       },
+      Value::Arr(items) => {
+         let mut changed = false;
+         for item in items {
+            changed |= recolor_value(theme, item, cache);
+         }
+         changed
+      },
       _ => false,
    }
 }
 
-const COLOR_KEYS: [Prop; 15] = [
+const COLOR_KEYS: [Prop; 17] = [
    prop!("background"),
    prop!("activeBackground"),
    Prop::COLOR,
@@ -417,6 +438,9 @@ const COLOR_KEYS: [Prop; 15] = [
    prop!("focusBorderColor"),
    prop!("activeBorderColor"),
    prop!("color"),
+   // Lists of colors: the chat's and the sidebar's backgrounds are gradients.
+   prop!("backgroundGradient"),
+   prop!("textGradient"),
 ];
 
 fn is_color(key: Key) -> bool {

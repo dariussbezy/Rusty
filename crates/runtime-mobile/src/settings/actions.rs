@@ -196,7 +196,10 @@ fn press(pressed: Press) {
             phoenix_runtime::set_setting(&plugin.name, &setting.key, value);
          }
       },
-      Press::Confirm(overlay) => confirm(overlay),
+      // A second tap lands after the first closed the dialog: running the
+      // install again over the one in flight froze Discord.
+      Press::Confirm(overlay) if settings().overlay == Some(overlay) => confirm(overlay),
+      Press::Confirm(_) => {},
       Press::AddRepo => submit(Field::AddRepo),
       Press::RestoreRepo => restore_repo(),
       Press::RefreshRepos => {
@@ -472,9 +475,16 @@ fn pick_font(face: u8) {
    }
 }
 
-#[cfg(not(target_os = "android"))]
-fn pick_font(_face: u8) {
-   toast("Fonts can't be changed on iOS yet");
+/// iOS swaps gg sans when Discord starts, so a new font shows after a
+/// reload; the font is checked now so a broken one is caught here.
+#[cfg(target_os = "ios")]
+fn pick_font(face: u8) {
+   if face == 2 && let Err(err) = crate::ios_fonts::apply("rusty", crate::ios_fonts::Face::Imported) {
+      toast(&format!("Couldn't set the font: {err}"));
+      return;
+   }
+   crate::theming::set_font(face);
+   ask_reload(ReloadFor::Font);
 }
 
 #[cfg(target_os = "android")]
@@ -486,9 +496,13 @@ fn import_font() {
    }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(target_os = "ios")]
 fn import_font() {
-   toast("Fonts can't be changed on iOS yet");
+   match crate::ios_fonts::import("rusty") {
+      Ok(true) => pick_font(2),
+      Ok(false) => {},
+      Err(err) => toast(&format!("Couldn't import the font: {err}")),
+   }
 }
 
 /// Adds Sunbird Plugins back, which every install starts with.

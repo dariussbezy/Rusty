@@ -1303,90 +1303,6 @@ struct SheetItem<'a> {
    press:  Press,
 }
 
-/// Discord's action sheet, as captured from a message long-press on Phoenix
-/// iOS: rounded groups of rows split by hairlines, under the sheet's title.
-fn action_sheet(title: &str, groups: Vec<Vec<SheetItem<'_>>>) -> Tree {
-   const ROW: i64 = 345_479_071;
-   const TEXT: i64 = 4_294_704_123;
-   const DANGER: i64 = 4_294_475_386;
-   const DIVIDER: i64 = 530_028_447;
-   let groups = groups
-      .into_iter()
-      .map(|items| {
-         let count = items.len();
-         let mut kids = Vec::new();
-         for (at, item) in items.into_iter().enumerate() {
-            if at > 0 {
-               kids.push(node(
-                  ViewKind::View,
-                  vec![
-                     (Prop::PADDING, Value::Rect([56.0, 0.0, 0.0, 0.0])),
-                     (Prop::MARGIN, Value::Rect([0.0, -1.0, 0.0, 0.0])),
-                     (Prop::HEIGHT, Value::F64(1.0)),
-                  ],
-                  vec![node(
-                     ViewKind::View,
-                     vec![
-                        (Prop::HEIGHT, Value::F64(1.0)),
-                        (prop!("width"), Value::Str("fill".to_owned())),
-                        (prop!("background"), Value::I64(DIVIDER)),
-                     ],
-                     Vec::new(),
-                  )],
-               ));
-            }
-            let color = if item.danger { DANGER } else { TEXT };
-            let mut glyph = icon(item.icon, 24.0, color);
-            glyph.set(Prop::MARGIN, Some(Value::Rect([4.0, 4.0, 16.0, 4.0])));
-            let mut text_node = label(item.label, 16.0, 500, color);
-            text_node.set(Prop::LINE_HEIGHT, Some(Value::F64(20.0)));
-            let inner = node(
-               ViewKind::View,
-               vec![
-                  (prop!("direction"), Value::Str("row".to_owned())),
-                  (Prop::PADDING, Value::Rect([12.0, 12.0, 12.0, 12.0])),
-                  (prop!("width"), Value::Str("fill".to_owned())),
-                  (prop!("minHeight"), Value::F64(56.0)),
-                  (prop!("align"), Value::Str("center".to_owned())),
-               ],
-               vec![glyph, grow(text_node)],
-            );
-            let mut props = vec![
-               (prop!("direction"), Value::Str("column".to_owned())),
-               (prop!("width"), Value::Str("fill".to_owned())),
-               (prop!("background"), Value::I64(ROW)),
-               (prop!("activeBackground"), Value::I64(template_color(0xFF2E_2E35))),
-               (prop!("pressDelay"), Value::I32(130)),
-            ];
-            let radius = Value::F64(12.0);
-            if at == 0 {
-               props.push((prop!("radiusTopLeft"), radius.clone()));
-               props.push((prop!("radiusTopRight"), radius.clone()));
-            }
-            if at + 1 == count {
-               props.push((prop!("radiusBottomLeft"), radius.clone()));
-               props.push((prop!("radiusBottomRight"), radius));
-            }
-            kids.push(pressable(node(ViewKind::View, props, vec![inner]), item.label, item.press));
-         }
-         node(
-            ViewKind::View,
-            vec![
-               (prop!("direction"), Value::Str("column".to_owned())),
-               (prop!("width"), Value::Str("fill".to_owned())),
-               (prop!("align"), Value::Str("stretch".to_owned())),
-               (Prop::RADIUS, Value::F64(12.0)),
-               (prop!("clip"), Value::Bool(true)),
-            ],
-            kids,
-         )
-      })
-      .collect::<Vec<_>>();
-   let mut kids = vec![sheet_title(title)];
-   kids.extend(groups);
-   sheet(kids)
-}
-
 /// Valenced's repository menu.
 fn repo_options_sheet(index: usize, label_text: &str, count: usize) -> Tree {
    let mut moves = Vec::new();
@@ -1430,7 +1346,86 @@ fn repo_options_sheet(index: usize, label_text: &str, count: usize) -> Tree {
          press:  Press::Show(Overlay::ConfirmRemoveRepo(index)),
       },
    ]);
-   action_sheet(label_text, groups)
+   context_menu(label_text, groups)
+}
+
+/// Valenced's context menu: a floating card with the title over groups of
+/// rows, the groups split by a thicker band. It opens on Discord's alert, so
+/// it fades and springs in and out like one.
+fn context_menu(title: &str, groups: Vec<Vec<SheetItem<'_>>>) -> Tree {
+   const CARD: u32 = 4028;
+   const CONTENT: u32 = 4030;
+   const TEXT: i64 = 4_294_704_123;
+   const DANGER: i64 = 4_294_475_386;
+   const DIVIDER: i64 = 530_028_447;
+   const BAND: i64 = 0x3300_0000;
+   let line = |height: f64, color: i64, inset: f64| {
+      node(
+         ViewKind::View,
+         vec![
+            (Prop::PADDING, Value::Rect([inset, 0.0, 0.0, 0.0])),
+            (prop!("width"), Value::Str("fill".to_owned())),
+            (Prop::HEIGHT, Value::F64(height)),
+         ],
+         vec![node(
+            ViewKind::View,
+            vec![
+               (prop!("width"), Value::Str("fill".to_owned())),
+               (Prop::HEIGHT, Value::F64(height)),
+               (prop!("background"), Value::I64(color)),
+            ],
+            Vec::new(),
+         )],
+      )
+   };
+   let mut heading = label(title, 16.0, 700, TEXT);
+   heading.set(prop!("maxLines"), Some(Value::I32(1)));
+   let mut kids = vec![node(
+      ViewKind::View,
+      vec![
+         (prop!("direction"), Value::Str("row".to_owned())),
+         (Prop::PADDING, Value::Rect([16.0, 14.0, 16.0, 14.0])),
+         (prop!("width"), Value::Str("fill".to_owned())),
+      ],
+      vec![heading],
+   )];
+   for items in groups {
+      kids.push(line(6.0, BAND, 0.0));
+      for (at, item) in items.into_iter().enumerate() {
+         if at > 0 {
+            kids.push(line(1.0, DIVIDER, 0.0));
+         }
+         let color = if item.danger { DANGER } else { TEXT };
+         let mut glyph = icon(item.icon, 20.0, color);
+         glyph.set(Prop::MARGIN, Some(Value::Rect([0.0, 0.0, 14.0, 0.0])));
+         let row_node = node(
+            ViewKind::View,
+            vec![
+               (prop!("direction"), Value::Str("row".to_owned())),
+               (Prop::PADDING, Value::Rect([16.0, 12.0, 16.0, 12.0])),
+               (prop!("width"), Value::Str("fill".to_owned())),
+               (prop!("minHeight"), Value::F64(50.0)),
+               (prop!("align"), Value::Str("center".to_owned())),
+               (prop!("activeBackground"), Value::I64(template_color(0xFF2E_2E35))),
+            ],
+            vec![glyph, grow(label(item.label, 16.0, 500, color))],
+         );
+         kids.push(pressable(row_node, item.label, item.press));
+      }
+   }
+   let mut menu = alert("", Vec::new(), Vec::new());
+   if let Some(card) = menu.find(CARD) {
+      card.set(prop!("maxWidth"), Some(Value::F64(280.0)));
+      card.set(Prop::RADIUS, Some(Value::F64(16.0)));
+      card.set(Prop::PADDING, None);
+   }
+   if let Some(content) = menu.find(CONTENT) {
+      content.set(Prop::PADDING, None);
+      content.set(Prop::GAP, None);
+      content.set(prop!("align"), Some(Value::Str("stretch".to_owned())));
+      content.kids = kids;
+   }
+   menu
 }
 
 fn confirm_text(lead: &str, strong: &str, tail: &str) -> Tree {
@@ -1890,14 +1885,26 @@ pub fn add_button() -> Tree {
             (Prop::MARGIN, Value::Rect([0.0, 0.0, 20.0, 40.0])),
             (prop!("width"), Value::F64(64.0)),
             (Prop::HEIGHT, Value::F64(64.0)),
-            (Prop::RADIUS, Value::F64(20.0)),
+            (Prop::RADIUS, Value::F64(32.0)),
             (prop!("align"), Value::Str("center".to_owned())),
             (prop!("justify"), Value::Str("center".to_owned())),
+            (prop!("shadow"), Value::Obj(vec![
+               (Prop::COLOR.key(), Value::I64(0xFF00_0000)),
+               (prop!("opacity").key(), Value::F64(0.24)),
+               (Prop::RADIUS.key(), Value::F64(16.0)),
+               (prop!("offsetX").key(), Value::F64(0.0)),
+               (prop!("offsetY").key(), Value::F64(6.0)),
+               (prop!("elevation").key(), Value::F64(8.0)),
+               (prop!("elevationColor").key(), Value::I64(0xFF00_0000)),
+            ])),
          ],
-         vec![icon(ICON_PLUS, 30.0, WHITE)],
+         vec![icon(ICON_PLUS, 28.0, WHITE)],
       ),
       BLURPLE,
    );
+   // Discord's floating action button: round, lifted, and darkening while
+   // held with the press program its own buttons run.
+   press_program(&mut fab, Variant::Primary);
    fab = pressable(fab, "Browse Plugins", Press::OpenInstall);
    fab
 }
@@ -2146,15 +2153,6 @@ pub fn theme_icons_sections(draft: &str) -> Vec<Tree> {
 }
 
 pub fn theme_fonts_sections() -> Vec<Tree> {
-   if cfg!(target_os = "ios") {
-      return vec![section("Fonts", vec![table_row(
-         Some(ICON_INFO),
-         "Discord",
-         Some("Phoenix on iOS draws text with Discord's bundled fonts; Rusty can't change them yet."),
-         Some(radio(true)),
-         None,
-      )])];
-   }
    vec![
       section("Fonts", vec![
          table_row(

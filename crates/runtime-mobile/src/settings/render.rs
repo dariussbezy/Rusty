@@ -267,6 +267,16 @@ impl Settings {
       ops
    }
 
+   /// Rerenders after `field` was submitted, and empties it if the submit
+   /// took what was typed (a failure puts the draft back).
+   fn cleared_after(&mut self, field: Field) -> Vec<Op> {
+      let mut ops = self.rerender_all(None);
+      if !self.drafts.contains_key(&field) {
+         ops.extend(self.clear_ops(field));
+      }
+      ops
+   }
+
    /// Empties the inputs that hold `field`. `forceValue` rather than `value`,
    /// which the host ignores while the keyboard has edits in flight.
    fn clear_ops(&mut self, field: Field) -> Vec<Op> {
@@ -354,13 +364,16 @@ impl Settings {
             | Press::ResetThemes
             | Press::ToggleTheming
             | Press::RefreshRepos
-            | Press::AddRepo
             | Press::RestoreRepo
             | Press::StartDiscordUpdate,
          )
          | Job::Picked(_)
-         | Job::Submit(Field::Install | Field::AddRepo | Field::IconPack | Field::Setting(..)) => {
-            self.rerender_all(None)
+         | Job::Submit(Field::Setting(..)) => self.rerender_all(None),
+         // What was typed goes once it went through, as on Valenced; a
+         // failure keeps it to fix.
+         Job::Press(Press::AddRepo) => self.cleared_after(Field::AddRepo),
+         Job::Submit(field @ (Field::Install | Field::AddRepo | Field::IconPack)) => {
+            self.cleared_after(field)
          },
          // A repository menu's entries close it.
          Job::Press(
