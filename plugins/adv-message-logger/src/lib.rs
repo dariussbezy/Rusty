@@ -360,7 +360,7 @@ struct Target {
 /// History's search and filters, as Valenced's `HistoryFilter`. An empty
 /// string is the default choice (`all`, `any`, `newest`).
 #[derive(Clone, Debug, Default, PartialEq, sunbird_sdk::FromJson, sunbird_sdk::ToJson)]
-struct Filter {
+struct HistoryFilter {
    #[json(default)]
    query:          String,
    /// `edited` or `deleted`.
@@ -403,7 +403,7 @@ struct Filter {
 #[derive(Clone, Debug, sunbird_sdk::FromJson, sunbird_sdk::ToJson)]
 struct SavedFilter {
    name:   String,
-   filter: Filter,
+   filter: HistoryFilter,
 }
 
 /// The five colors Valenced lets you pick, as `#RRGGBB`.

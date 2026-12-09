@@ -12,7 +12,9 @@ use std::{
 
 use crate::{
    ColorSlot,
-   Filter,
+   HistoryFilter,
+   FromJson,
+   ToJson,
    Hook,
    IGNORED,
    Item,
@@ -134,7 +136,7 @@ enum Act {
 }
 
 struct History {
-   filter:   Filter,
+   filter:   HistoryFilter,
    items:    Vec<Item>,
    shown:    usize,
    expanded: bool,
@@ -296,7 +298,7 @@ fn choices(
 ) -> Option<Node> {
    let pills = row()?;
    for (value, text) in options {
-      add(&pills, b.pill(text, make(value), *value == current));
+      add(&pills, b.pill(text, make(*value), *value == current));
    }
    group(title, vec![Some(pills)])
 }
@@ -429,9 +431,9 @@ pub async fn open_history(edited: Option<bool>) {
       None => ("History", ""),
    };
    let history = History {
-      filter: Filter {
+      filter: HistoryFilter {
          kind: kind.to_owned(),
-         ..Filter::default()
+         ..HistoryFilter::default()
       },
       items,
       shown: PAGE_SIZE,
@@ -490,7 +492,7 @@ fn store_saved(list: &[SavedFilter]) {
 }
 
 /// How many filters differ from the defaults, the search box aside.
-fn active_filters(filter: &Filter) -> usize {
+fn active_filters(filter: &HistoryFilter) -> usize {
    [
       !filter.author.trim().is_empty(),
       !filter.channel.trim().is_empty(),
@@ -509,7 +511,7 @@ fn active_filters(filter: &Filter) -> usize {
       + filter.has.len()
 }
 
-fn date_error(filter: &Filter) -> Option<&'static str> {
+fn date_error(filter: &HistoryFilter) -> Option<&'static str> {
    if filter.range != "custom" {
       return None;
    }
@@ -625,7 +627,7 @@ fn clauses(query: &str) -> Vec<Clause> {
 }
 
 /// Whether `text` holds `term`, as the search options say.
-fn holds(text: &str, term: &str, filter: &Filter) -> bool {
+fn holds(text: &str, term: &str, filter: &HistoryFilter) -> bool {
    if term.is_empty() {
       return true;
    }
@@ -645,7 +647,7 @@ fn holds(text: &str, term: &str, filter: &Filter) -> bool {
 }
 
 struct Context<'a> {
-   filter:   &'a Filter,
+   filter:   &'a HistoryFilter,
    channels: &'a HashMap<u64, String>,
    guilds:   &'a HashMap<u64, String>,
    pattern:  Option<Pattern>,
@@ -795,7 +797,7 @@ impl Context<'_> {
    }
 }
 
-fn pattern(filter: &Filter) -> Result<Option<Pattern>, ()> {
+fn pattern(filter: &HistoryFilter) -> Result<Option<Pattern>, ()> {
    if !filter.regex || filter.query.is_empty() {
       return Ok(None);
    }
@@ -820,20 +822,20 @@ fn top(counts: impl Iterator<Item = (String, Act)>) -> Vec<(String, usize, Act)>
    seen
 }
 
-#[expect(clippy::too_many_lines, reason = "one page laid out top to bottom, like Valenced's")]
 fn history_body(b: &mut Builder, history: &History) -> Option<Node> {
    let body = column(Space::Md)?;
    let filter = &history.filter;
    let options = crate::opts();
-   let bad_regex = pattern(filter);
+   let regex = pattern(filter);
+   let bad_regex = regex.is_err();
    let context = Context {
       filter,
       channels: &history.channels,
       guilds: &history.guilds,
-      pattern: bad_regex.clone().ok().flatten(),
+      pattern: regex.ok().flatten(),
       now: now(),
    };
-   if bad_regex.is_err() {
+   if bad_regex {
       add(&body, colored("Not a valid regular expression.", TextStyle::Muted, Some(RED)));
    }
    let count = active_filters(filter);
@@ -997,7 +999,7 @@ fn history_body(b: &mut Builder, history: &History) -> Option<Node> {
    let mut matched = history
       .items
       .iter()
-      .filter(|item| bad_regex.is_ok() && context.matches(item))
+      .filter(|item| !bad_regex && context.matches(item))
       .collect::<Vec<_>>();
    match filter.sort.as_str() {
       "oldest" => matched.sort_by_key(|item| item.at),
@@ -1254,7 +1256,7 @@ fn with_history(change: impl FnOnce(&mut History)) {
          ..
       }) = open.as_mut()
       {
-         change(history);
+         change(&mut **history);
       }
    });
    redraw();
@@ -1364,10 +1366,10 @@ async fn act(act: Act, toggled: Option<bool>) {
       Act::Filters => with_history(|history| history.expanded = !history.expanded),
       Act::Clear => with_history(|history| {
          let kind = std::mem::take(&mut history.filter.kind);
-         history.filter = Filter {
+         history.filter = HistoryFilter {
             query: history.filter.query.clone(),
             kind,
-            ..Filter::default()
+            ..HistoryFilter::default()
          };
          history.shown = PAGE_SIZE;
       }),
@@ -1444,7 +1446,15 @@ async fn act(act: Act, toggled: Option<bool>) {
          crate::save_servers();
          redraw();
       },
-      Act::SelectAll | Act::ClearShown => {
+      Act::SelectAll => select_shown(true),
+      Act::ClearShown => select_shown(false),
+      Act::Field(_) | Act::Hex(_) => {},
+   }
+}
+
+/// Adds or takes away every server the search shows.
+fn select_shown(select: bool) {
+   {
          let shown = OPEN.with_borrow(|open| match open.as_ref().map(|open| &open.view) {
             Some(View::Servers { all, search }) => {
                let search = search.trim().to_lowercase();
@@ -1455,7 +1465,6 @@ async fn act(act: Act, toggled: Option<bool>) {
             },
             _ => Vec::new(),
          });
-         let select = matches!(act, Act::SelectAll);
          SERVERS.with_borrow_mut(|servers| {
             for id in shown {
                if select {
@@ -1467,8 +1476,6 @@ async fn act(act: Act, toggled: Option<bool>) {
          });
          crate::save_servers();
          redraw();
-      },
-      Act::Field(_) | Act::Hex(_) => {},
    }
 }
 
