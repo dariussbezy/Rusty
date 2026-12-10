@@ -1,0 +1,11 @@
+[package]
+name              = "adv-message-logger"
+version           = "3.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = [ "cdylib" ]
+
+[dependencies]
+sunbird-sdk = { workspace = true }
