@@ -95,7 +95,7 @@ impl Setting {
                setting.note = Some(meta.value()?.parse()?);
             } else {
                return Err(meta.error(
-                  "expected key, title, description, default, multiline, secret, tweak, hide,                    group or note",
+                  "expected key, title, description, default, multiline, secret, tweak, hide, group or note",
                ));
             }
             Ok(())

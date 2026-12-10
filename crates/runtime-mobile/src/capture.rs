@@ -1,6 +1,7 @@
-//! Records the UI-op batches in which Discord draws its own toasts, dialogs
-//! and sheets, so Rusty can build its own from their exact native layouts.
-//! Off by default, and only while the user turns it on in Rusty's page.
+//! Records the UI-op batches in which Discord draws its own screens, toasts,
+//! dialogs and sheets, so Rusty can build its own from their exact native
+//! layouts. Off by default, and only while the user turns it on in Rusty's
+//! page. A copy hands the recording out compressed, in clipboard-sized parts.
 
 use std::{
    fs::OpenOptions,
@@ -45,11 +46,13 @@ fn path() -> Option<PathBuf> {
    phoenix_runtime::state().map(|state| state.home.join(FILE))
 }
 
-/// Saves `ops` as one JSON line when it creates an overlay.
+/// Saves `ops` as one JSON line when it draws anything new: a screen, or an
+/// overlay and the batches after it that animate and dismiss it.
 pub fn record(ops: &[Op]) {
    if !enabled() {
       return;
    }
+   let creates = ops.iter().any(|op| matches!(op, Op::Create { .. }));
    let overlay = ops.iter().any(|op| {
       matches!(
          op,
@@ -65,6 +68,8 @@ pub fn record(ops: &[Op]) {
    });
    if overlay {
       FOLLOW.store(AFTER, Ordering::Relaxed);
+   } else if creates {
+      // A screen or a view on one, kept without the batches after it.
    } else if FOLLOW
       .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1))
       .is_err()
@@ -101,25 +106,36 @@ pub fn read() -> String {
       .unwrap_or_default()
 }
 
-/// The next clipboard-sized part of the captures, whole lines only, as
-/// `(part, parts, text)`. Starts over after the last one.
+/// The next clipboard-sized part of the captures, as `(part, parts, text)`:
+/// the whole recording deflated and in base64, cut in parts that each say
+/// which they are. Starts over after the last one.
 #[must_use]
 pub fn next_part() -> Option<(usize, usize, String)> {
+   use base64::Engine as _;
+   use flate2::{
+      Compression,
+      write::DeflateEncoder,
+   };
    let all = read();
-   let mut parts: Vec<String> = Vec::new();
-   for line in all.lines() {
-      match parts.last_mut() {
-         Some(part) if part.len() + line.len() < PART => {
-            part.push_str(line);
-            part.push('\n');
-         },
-         _ => parts.push(format!("{line}\n")),
-      }
-   }
-   if parts.is_empty() {
+   if all.is_empty() {
       return None;
    }
-   let count = parts.len();
+   let mut encoder = DeflateEncoder::new(Vec::new(), Compression::best());
+   encoder.write_all(all.as_bytes()).ok()?;
+   let packed = base64::engine::general_purpose::STANDARD.encode(encoder.finish().ok()?);
+   let chunks = packed.as_bytes().chunks(PART).collect::<Vec<_>>();
+   let count = chunks.len();
+   let mut parts = chunks
+      .iter()
+      .enumerate()
+      .map(|(at, chunk)| {
+         format!(
+            "rusty-capture {}/{count}\n{}\n",
+            at + 1,
+            String::from_utf8_lossy(chunk)
+         )
+      })
+      .collect::<Vec<_>>();
    let at = usize::try_from(NEXT_PART.load(Ordering::Relaxed)).unwrap_or(0) % count;
    NEXT_PART.store(u32::try_from((at + 1) % count).unwrap_or(0), Ordering::Relaxed);
    Some((at + 1, count, parts.swap_remove(at)))

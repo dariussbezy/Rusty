@@ -798,19 +798,19 @@ struct ButtonSpec<'a> {
    grow:     bool,
 }
 
-/// Discord's button in its variant's colors and its size's height, radius
-/// and type.
+/// Discord's button as the captured one is laid out: 8 of radius, a
+/// hairline border and 14 semibold text, at its size's height and padding.
 fn design_button(page: u32, key: u32, spec: &ButtonSpec<'_>) -> Draft {
-   let (fill, pressed, color) = match spec.variant {
-      ButtonVariant::Primary => (ACCENT, 0xFF47_52C4, TEXT),
-      ButtonVariant::Secondary => (FILL, 0xFF6D_6F78, TEXT),
-      ButtonVariant::Tertiary => (0, LINE, TEXT),
-      ButtonVariant::Destructive => (DANGER, 0xFFA1_2829, TEXT),
+   let (fill, pressed, color, border) = match spec.variant {
+      ButtonVariant::Primary => (ACCENT, 0xFF47_52C4, TEXT, 0x14FF_FFFF),
+      ButtonVariant::Secondary => (0x1F97_979F, 0x3397_979F, TEXT, 0x0A97_979F),
+      ButtonVariant::Tertiary => (0, LINE, TEXT, 0),
+      ButtonVariant::Destructive => (DANGER, 0xFFA1_2829, TEXT, 0x14FF_FFFF),
    };
-   let (height, radius, font, icon_size, padding) = match spec.size {
-      ButtonSize::Small => (32.0, 8.0, 14.0, 16.0, 12.0),
-      ButtonSize::Medium => (40.0, 10.0, 15.0, 18.0, 16.0),
-      ButtonSize::Large => (48.0, 12.0, 16.0, 20.0, 20.0),
+   let (height, font, icon_size, padding) = match spec.size {
+      ButtonSize::Small => (32.0, 14.0, 16.0, [12.0, 6.0, 12.0, 6.0]),
+      ButtonSize::Medium => (40.0, 14.0, 18.0, [21.0, 10.0, 21.0, 10.0]),
+      ButtonSize::Large => (48.0, 16.0, 20.0, [24.0, 12.0, 24.0, 12.0]),
    };
    let mut kids = Vec::new();
    if let Some(uri) = uri(spec.icon) {
@@ -834,11 +834,15 @@ fn design_button(page: u32, key: u32, spec: &ButtonSpec<'_>) -> Draft {
       (prop!("align"), str("center")),
       (prop!("justify"), str("center")),
       (prop!("gap"), Value::F64(8.0)),
-      (Prop::HEIGHT, Value::F64(height)),
-      (prop!("radius"), Value::F64(radius)),
-      (Prop::PADDING, Value::Rect([padding, 0.0, padding, 0.0])),
+      (prop!("minHeight"), Value::F64(height)),
+      (prop!("radius"), Value::F64(8.0)),
+      (Prop::PADDING, Value::Rect(padding)),
       (prop!("activeBackground"), Value::I64(pressed)),
    ];
+   if border != 0 {
+      props.push((prop!("borderWidth"), Value::F64(1.0)));
+      props.push((prop!("borderColor"), Value::I64(border)));
+   }
    if spec.grow {
       props.push((prop!("width"), str("fill")));
    }

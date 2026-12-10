@@ -280,7 +280,7 @@ fn setting_kind<'js>(ctx: &Ctx<'js>, key: &str, spec: &Object<'js>) -> rquickjs:
             ctx,
             &format!(
                "setting {key}: unknown type {other:?}, expected switch, text, secret, select, \
-                multiselect, number, button or notice"
+                multiselect, number, button, notice or heading"
             ),
          ));
       },

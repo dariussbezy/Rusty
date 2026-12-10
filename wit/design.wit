@@ -47,7 +47,7 @@ interface design {
    record button {
       text: string,
       icon: option<icon>,
-      variant: button-variant,
+      %variant: button-variant,
       size: button-size,
       disabled: bool,
       /// Spreads across its row, like a page's main action.

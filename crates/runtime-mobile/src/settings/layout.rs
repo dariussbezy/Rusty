@@ -218,6 +218,14 @@ impl Variant {
          Self::Secondary => Color::Text.argb(),
       }
    }
+
+   /// The hairline around Discord's buttons, as the captured ones draw it.
+   fn border(self) -> i64 {
+      match self {
+         Self::Primary | Self::Destructive => 0x14FF_FFFF,
+         Self::Secondary => template_color(0x0A97_979F),
+      }
+   }
 }
 
 fn colored(mut tree: Tree, background: i64) -> Tree {
@@ -229,7 +237,10 @@ fn colored(mut tree: Tree, background: i64) -> Tree {
    tree
 }
 
-/// Discord's Button: an optional icon and a label, full width or small.
+/// Discord's Button, laid out like the one captured from its alert
+/// (`stack > row > [icon, text]`): 40 high with 21 by 10 of padding across
+/// the width, or 32 high when small, 8 of radius and a hairline border, its
+/// text 14 semibold on one line.
 fn button(
    label_text: &str,
    icon_uri: Option<&str>,
@@ -239,34 +250,42 @@ fn button(
 ) -> Tree {
    let mut kids = Vec::new();
    if let Some(uri) = icon_uri {
-      kids.push(icon(uri, if full { 20.0 } else { 18.0 }, variant.foreground()));
+      kids.push(icon(uri, 18.0, variant.foreground()));
    }
-   kids.push(label(
-      label_text,
-      if full { 16.0 } else { 15.0 },
-      600,
-      variant.foreground(),
-   ));
-   let mut props = vec![
+   let mut text_node = label(label_text, 14.0, 600, variant.foreground());
+   text_node.set(Prop::LINE_HEIGHT, Some(Value::F64(18.0)));
+   text_node.set(prop!("maxLines"), Some(Value::I32(1)));
+   kids.push(text_node);
+   let mut row_props = vec![
       (prop!("direction"), Value::Str("row".to_owned())),
       (prop!("align"), Value::Str("center".to_owned())),
       (prop!("justify"), Value::Str("center".to_owned())),
       (Prop::GAP, Value::F64(8.0)),
    ];
-   if full {
-      props.extend([
-         (prop!("width"), Value::Str("fill".to_owned())),
-         (Prop::HEIGHT, Value::F64(46.0)),
-         (Prop::RADIUS, Value::F64(12.0)),
-      ]);
+   let (min_height, padding) = if full {
+      row_props.push((prop!("width"), Value::Str("fill".to_owned())));
+      (40.0, [21.0, 10.0, 21.0, 10.0])
    } else {
-      props.extend([
-         (Prop::HEIGHT, Value::F64(38.0)),
-         (Prop::RADIUS, Value::F64(10.0)),
-         (Prop::PADDING, Value::Rect([16.0, 0.0, 16.0, 0.0])),
-      ]);
+      (32.0, [12.0, 6.0, 12.0, 6.0])
+   };
+   let mut props = vec![
+      (prop!("minHeight"), Value::F64(min_height)),
+      (Prop::PADDING, Value::Rect(padding)),
+      (Prop::RADIUS, Value::F64(8.0)),
+      (prop!("borderWidth"), Value::F64(1.0)),
+      (prop!("borderColor"), Value::I64(variant.border())),
+      (prop!("clip"), Value::Bool(true)),
+      (prop!("align"), Value::Str("center".to_owned())),
+      (prop!("justify"), Value::Str("center".to_owned())),
+   ];
+   if full {
+      props.push((prop!("width"), Value::Str("fill".to_owned())));
    }
-   let mut tree = colored(node(ViewKind::View, props, kids), variant.background());
+   let kind = templates().native.brand_button.node.kind.clone();
+   let mut tree = colored(
+      node(kind, props, vec![node(ViewKind::View, row_props, kids)]),
+      variant.background(),
+   );
    press_program(&mut tree, variant);
    pressable(tree, label_text, press)
 }
@@ -736,10 +755,10 @@ pub fn main_sections() -> Vec<Tree> {
       ),
       table_row(
          Some(ICON_CONSOLE),
-         "Capture Discord dialogs",
+         "Capture Discord screens",
          Some(
-            "While on, records the toasts, dialogs and sheets Discord shows, so Rusty can \
-             copy their native look.",
+            "While on, records what Discord draws: screens, toasts, menus, dialogs and sheets, \
+             so Rusty can copy their native look.",
          ),
          Some(switch(crate::capture::enabled(), Press::ToggleCapture)),
          Some(Press::ToggleCapture),
