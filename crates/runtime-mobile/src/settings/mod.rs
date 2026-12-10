@@ -256,7 +256,6 @@ enum Press {
    /// The site, to get the update [`crate::update`] found.
    OpenSite,
    /// Rusty Manager, which installs Rusty's updates on Android.
-   #[cfg_attr(not(target_os = "android"), expect(dead_code, reason = "only Android has Rusty Manager"))]
    OpenManager,
    /// A progress bar's track, which reports its width for its fill's spring.
    Measure,

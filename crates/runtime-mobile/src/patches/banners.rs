@@ -51,7 +51,6 @@ pub enum BannerAction {
    /// Opens the site, where iOS users patch a new IPA.
    OpenSite,
    /// Opens Rusty Manager, which installs Android's updates.
-   #[cfg_attr(not(target_os = "android"), expect(dead_code, reason = "only Android has Rusty Manager"))]
    OpenManager,
    JsCallback,
 }
