@@ -475,7 +475,8 @@ impl Control {
          | Self::Secret(_)
          | Self::Number(_)
          | Self::Button
-         | Self::Notice { .. } => None,
+         | Self::Notice { .. }
+         | Self::Heading => None,
       }
    }
 }
