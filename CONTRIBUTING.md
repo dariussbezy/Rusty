@@ -4,9 +4,9 @@ Read [AGENTS.md](AGENTS.md) before changing code. It maps the crates, the build 
 
 ## Sending a change
 
-Open a pull request against `main` on [GitHub](https://github.com/dariussbezy/Rusty). CI ([`.github/workflows/build.yml`](.github/workflows/build.yml)) builds the Android and iOS loaders, the patcher and the plugins for every push, and a pull request merges once it builds and has been reviewed. Builds from `main` are published as releases.
+Open a pull request against `main` on [GitHub](https://github.com/dariussbezy/Rusty). CI ([`.github/workflows/build.yml`](.github/workflows/build.yml)) builds the Android and iOS loaders and the patcher on every push to `main` and publishes them as a release. A pull request merges once it has been reviewed and its branch builds.
 
-To try a change on a phone before it merges, run the build workflow on your branch: branch builds attach the Android loader, the iOS dylib and the patcher to the run as artifacts and publish no release.
+To build a branch, run the workflow on it (`gh workflow run build.yml --ref <branch>`): branch builds attach the Android loader, the iOS dylib and the patcher to the run as artifacts and publish no release.
 
 ## Before opening a pull request
 
