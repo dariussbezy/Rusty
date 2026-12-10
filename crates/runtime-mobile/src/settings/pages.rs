@@ -1,4 +1,4 @@
-//! The update card and the channel and developer sections the pages share.
+//! The update card the pages share.
 
 use phoenix_ui_mobile::{
    Prop,
@@ -14,17 +14,10 @@ use crate::settings::{
       badge,
       card,
       column,
-      divider,
-      grow,
       heading,
       label,
       line,
       pill,
-      row,
-   },
-   rows::{
-      section,
-      switch_row,
    },
    theme::Color,
    tree::{
@@ -33,25 +26,17 @@ use crate::settings::{
    },
 };
 
-/// One card for what can update: Sunbird and its plugins, and on Android
-/// Discord itself.
+/// The card for what can update: Rusty and its plugins. Plugins update
+/// in-app; a new Rusty comes from Rusty Manager on Android and from a new IPA
+/// on iOS.
 pub fn updates_section() -> Option<Tree> {
-   let mut items = sunbird_item().into_iter().collect::<Vec<_>>();
-   if let Some(discord) = discord_item() {
-      if !items.is_empty() {
-         items.push(divider());
-      }
-      items.push(discord);
-   }
-   if items.is_empty() {
-      return None;
-   }
+   let item = rusty_item()?;
    let mut header = Tree::from_template(&templates().header);
    header.set(Prop::TEXT, Some(text("Updates")));
-   Some(column(0.0, vec![header, card(items)]))
+   Some(column(0.0, vec![header, card(vec![item])]))
 }
 
-fn sunbird_item() -> Option<Tree> {
+fn rusty_item() -> Option<Tree> {
    let found = phoenix_runtime::update::found();
    let status = phoenix_runtime::update::status();
    let busy = phoenix_runtime::update::busy();
@@ -73,26 +58,24 @@ fn sunbird_item() -> Option<Tree> {
       || "Plugin updates".to_owned(),
       |version| format!("Rusty {version}"),
    );
-   // The IPA is signed, so iOS takes a new loader only from a reinstall.
-   let reinstall = cfg!(target_os = "ios") && update.loader.is_some();
+   let plugins = summary(&update.plugins);
    let subtitle = if busy {
-      status.unwrap_or_else(|| "Updating...".to_owned())
-   } else if reinstall {
-      "Patch a new IPA on the site and install it over this one".to_owned()
+      status.clone().unwrap_or_else(|| "Updating...".to_owned())
+   } else if update.loader.is_none() {
+      plugins.unwrap_or_default()
+   } else if cfg!(target_os = "android") {
+      "Install it with Rusty Manager".to_owned()
    } else {
-      let plugins = summary(&update.plugins);
-      match (&update.loader, plugins) {
-         (Some(_), Some(plugins)) => format!("New loader, and {plugins}"),
-         (Some(_), None) => "A new loader, installed in-app".to_owned(),
-         (None, plugins) => plugins.unwrap_or_default(),
-      }
+      "Install the new IPA over this one".to_owned()
    };
    let trailing = if busy {
       label("Updating", 14.0, 700, BLURPLE)
-   } else if reinstall {
-      pill("Site", Press::OpenSite)
-   } else {
+   } else if update.loader.is_none() {
       pill("Update", Press::ApplyUpdate)
+   } else if cfg!(target_os = "android") {
+      pill("Open", Press::OpenManager)
+   } else {
+      pill("Get", Press::OpenSite)
    };
    let mut kids = vec![heading(
       badge(GREEN, 44.0, ICON_RELOAD),
@@ -100,58 +83,10 @@ fn sunbird_item() -> Option<Tree> {
       &subtitle,
       Some(trailing),
    )];
-   // Plugins update in place, so the site's full download is only for a
-   // loader.
-   if update.loader.is_some() && !busy && !reinstall {
-      kids.push(row(8.0, vec![
-         grow(label(
-            "Or get the full download from the site",
-            13.0,
-            400,
-            Color::Muted.argb(),
-         )),
-         pill("Site", Press::OpenSite),
-      ]));
-   }
-   if let Some(status) = phoenix_runtime::update::status().filter(|_| !busy) {
+   if let Some(status) = status.filter(|_| !busy) {
       kids.push(line(&status, Color::Warn.argb()));
    }
    Some(column(12.0, kids))
-}
-
-/// The Stable/Prerelease switch. Android installs the other channel's loader
-/// in-app; an iOS loader comes only with a new IPA from the site, which
-/// patches stable, so iOS stays there.
-pub fn channel_section() -> Option<Tree> {
-   use phoenix_runtime::update::{
-      self,
-      Channel,
-   };
-   if !cfg!(target_os = "android") {
-      return None;
-   }
-   let chosen = update::channel();
-   let subtitle = match (chosen, Channel::of_build()) {
-      (Channel::Stable, Channel::Stable) => {
-         "Get Sunbird builds from the prerelease branch before they reach a release. They can \
-          break, and switching back is one tap."
-      },
-      (Channel::Prerelease, Channel::Prerelease) => {
-         "On prerelease builds. Turn this off, then tap Update to go back to Stable."
-      },
-      (Channel::Prerelease, Channel::Stable) => {
-         "Tap Update above to install the prerelease loader."
-      },
-      (Channel::Stable, Channel::Prerelease) => "Tap Update above to go back to the stable loader.",
-   };
-   Some(section("Update channel", vec![switch_row(
-      None,
-      "Prerelease builds",
-      Some(subtitle),
-      chosen == Channel::Prerelease,
-      Press::ToggleChannel,
-      Press::ToggleChannel,
-   )]))
 }
 
 /// "a, b and 3 more have updates".
@@ -168,64 +103,3 @@ fn summary(plugins: &[String]) -> Option<String> {
       },
    }
 }
-
-/// Discord's own update, with its progress while it runs.
-fn discord_item() -> Option<Tree> {
-   #[cfg(target_os = "android")]
-   {
-      use crate::discord_update::State;
-      let (title, subtitle, progress, pill_text) = match crate::discord_update::state() {
-         State::Current => return None,
-         State::Available(build) => {
-            (
-               format!("Discord {}", build.version_name),
-               format!(
-                  "Checked for Rusty \u{00B7} {} MB",
-                  crate::discord_update::download_size(&build) >> 20
-               ),
-               None,
-               "View",
-            )
-         },
-         State::Running(build, progress) => {
-            let step = progress
-               .steps
-               .get(progress.at)
-               .map_or_default(|step| step.label.clone());
-            (
-               format!("Discord {}", build.version_name),
-               format!("{step} \u{00B7} {}%", progress.percent()),
-               Some(progress.fraction()),
-               "View",
-            )
-         },
-         State::Failed { build, .. } => {
-            (
-               format!("Discord {}", build.version_name),
-               "The update failed".to_owned(),
-               None,
-               "Retry",
-            )
-         },
-         State::Handed(build) => {
-            (
-               format!("Discord {}", build.version_name),
-               "Ready to install".to_owned(),
-               None,
-               "Install",
-            )
-         },
-      };
-      let mut kids = vec![heading(
-         badge(BLURPLE, 44.0, ICON_RELOAD),
-         &title,
-         &subtitle,
-         Some(pill(pill_text, Press::OpenDiscordUpdate)),
-      )];
-      kids.extend(progress.map(|fraction| super::cards::bar(fraction, 6.0, BLURPLE)));
-      Some(column(12.0, kids))
-   }
-   #[cfg(not(target_os = "android"))]
-   None
-}
-

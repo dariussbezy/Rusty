@@ -9,7 +9,6 @@ mod capture;
 mod theming;
 mod debug;
 mod discord;
-#[cfg(target_os = "android")] mod discord_update;
 #[cfg(all(any(target_os = "android", target_os = "ios"), target_arch = "aarch64"))]
 mod favorite_media;
 #[cfg(target_os = "android")] mod fetch;
@@ -21,7 +20,7 @@ mod host;
 #[cfg(target_os = "android")] mod install;
 mod js;
 #[cfg(target_os = "android")] mod jvm;
-#[cfg(target_os = "android")] mod loader;
+#[cfg(target_os = "android")] mod manager;
 #[cfg(any(target_os = "android", target_os = "ios"))] mod located;
 mod patches;
 mod picker;
@@ -58,12 +57,6 @@ use std::{
 };
 
 use phoenix_hook::image::Image;
-#[cfg(target_os = "android")]
-use phoenix_runtime::update::{
-   LoaderUpdates,
-   Slot,
-   Update,
-};
 use phoenix_runtime::{
    ButtonSpec,
    ChoiceSpec,
@@ -220,7 +213,7 @@ impl Platform for Mobile {
       phoenix_runtime::remote::ensure_started();
       #[cfg(target_os = "android")]
       if let Some(state) = phoenix_runtime::state() {
-         loader::forget_update(&state.files_dir());
+         manager::forget_update(&state.files_dir());
       }
       std::thread::spawn(|| {
          if let Err(err) = host::load() {
@@ -386,12 +379,12 @@ impl Platform for Mobile {
    fn notify(&self, notice: Notice<'_>) {
       match notice {
          Notice::UpdateAvailable(update) => {
-            // The IPA is signed, so iOS takes a new loader only from a
-            // reinstall, and applying one in-app can only say so.
-            let action = if cfg!(target_os = "ios") && update.loader.is_some() {
-               BannerAction::OpenSite
-            } else {
-               BannerAction::ApplyUpdate
+            // A new loader comes from a reinstall: Rusty Manager's on
+            // Android, a new IPA on iOS. Plugin updates apply in-app.
+            let action = match update.loader {
+               Some(_) if cfg!(target_os = "android") => BannerAction::OpenManager,
+               Some(_) => BannerAction::OpenSite,
+               None => BannerAction::ApplyUpdate,
             };
             let body = update.loader.as_ref().map_or_else(
                || {
@@ -401,13 +394,7 @@ impl Platform for Mobile {
                   )
                },
                |version| {
-                  if self.loader_updates().in_app() {
-                     format!("Build {version}, tap to update in-app")
-                  } else if cfg!(target_os = "ios") {
-                     format!("Build {version}, patch a new IPA on the site")
-                  } else {
-                     format!("Build {version}, {}", self.loader_update_hint())
-                  }
+                  format!("Build {version}, {}", self.loader_update_hint())
                },
             );
             banners::show_banner(
@@ -433,27 +420,13 @@ impl Platform for Mobile {
    }
 
    #[cfg(target_os = "android")]
-   fn loader_updates(&self) -> LoaderUpdates {
-      if loader::sunbird_signed() {
-         LoaderUpdates::InApp
-      } else {
-         LoaderUpdates::ByHand
-      }
-   }
-
-   #[cfg(target_os = "android")]
    fn loader_update_hint(&self) -> &'static str {
-      loader::REPATCH
+      manager::HINT
    }
 
    #[cfg(target_os = "ios")]
    fn loader_update_hint(&self) -> &'static str {
       "install the new Rusty IPA from GitHub over this one"
-   }
-
-   #[cfg(target_os = "android")]
-   fn update_loader(&self, slot: Slot, version: &str, update: &Update) {
-      loader::install(slot, version, update);
    }
 
    fn route(&self, request: &remote::Request) -> Option<remote::Reply> {
@@ -467,7 +440,7 @@ impl Platform for Mobile {
    fn about(&self) -> Vec<(&'static str, String)> {
       #[cfg(target_os = "android")]
       {
-         let property = |name| discord_update::property(name).unwrap_or_default();
+         let property = |name| manager::property(name).unwrap_or_default();
          vec![
             (
                "System",
@@ -488,11 +461,11 @@ impl Platform for Mobile {
             ),
             (
                "Discord",
-               discord_update::running().unwrap_or_else(|| "unknown".to_owned()),
+               manager::discord_version().unwrap_or_else(|| "unknown".to_owned()),
             ),
             (
                "Signed",
-               if loader::sunbird_signed() { "Rusty" } else { "another key" }.to_owned(),
+               if manager::rusty_signed() { "Rusty" } else { "another key" }.to_owned(),
             ),
          ]
       }

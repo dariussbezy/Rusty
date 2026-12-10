@@ -54,7 +54,7 @@ pub fn record_ops(ops: &[Op]) {
 }
 
 #[cfg(target_os = "android")]
-pub const ROUTES: &str = ", GET /ops[?match=&limit=], GET /tree[/<id>][?depth=], POST /update/self";
+pub const ROUTES: &str = ", GET /ops[?match=&limit=], GET /tree[/<id>][?depth=]";
 #[cfg(target_os = "ios")]
 pub const ROUTES: &str = ", GET /ops[?match=&limit=], GET /tree[/<id>][?depth=]";
 
@@ -77,11 +77,6 @@ pub fn route(request: &Request) -> Option<Reply> {
             return Some(remote::err("400 Bad Request", "invalid node id"));
          };
          tree(Some(id), depth())
-      },
-      #[cfg(target_os = "android")]
-      ("POST", "/update/self") => {
-         crate::loader::self_update_from_site();
-         remote::ok_json(&Done::Started)
       },
       _ => return None,
    };

@@ -357,7 +357,7 @@ fn press(pressed: Press) {
          crate::capture::clear();
          toast("Cleared the captures");
       },
-      Press::CheckUpdates => check_updates(),
+      Press::CheckUpdates => phoenix_runtime::update::check_now(),
       Press::ApplyUpdate => {
          phoenix_runtime::update::apply();
       },
@@ -372,15 +372,14 @@ fn press(pressed: Press) {
       Press::ToggleRemoteShell => {
          phoenix_runtime::set_remote_shell_enabled(!phoenix_runtime::remote_shell_enabled());
       },
-      Press::ToggleChannel => toggle_channel(),
       Press::OpenInstall => {
          phoenix_runtime::update::fetch_catalog();
          repos::fetch_all(false);
       },
       Press::OpenAdvanced => repos::fetch_all(false),
-      Press::StartDiscordUpdate => {
+      Press::OpenManager => {
          #[cfg(target_os = "android")]
-         crate::discord_update::start();
+         crate::manager::open();
       },
       Press::OpenMain
       | Press::OpenThemes
@@ -391,7 +390,6 @@ fn press(pressed: Press) {
       | Press::OpenPlugins
       | Press::OpenConsole
       | Press::OpenPlugin(_)
-      | Press::OpenDiscordUpdate
       | Press::Show(_)
       | Press::CloseOverlay
       | Press::ToggleFilter(_)
@@ -503,33 +501,6 @@ fn confirm(overlay: Overlay) {
       | Overlay::Updates
       | Overlay::Authors(_) => {},
    }
-}
-
-/// Saves the other update channel and asks it for updates, which offer its
-/// loader even when it is older than this one.
-fn toggle_channel() {
-   use phoenix_runtime::update::{
-      self,
-      Channel,
-   };
-   let next = match update::channel() {
-      Channel::Stable => Channel::Prerelease,
-      Channel::Prerelease => Channel::Stable,
-   };
-   match update::select_channel(next) {
-      Ok(()) => update::check_now(),
-      Err(err) => {
-         log::error!("switching to {}: {err}", next.name());
-         toast(&format!("Couldn't switch channels: {err}"));
-      },
-   }
-}
-
-/// Rusty's and its plugins' updates, and on Android Discord's.
-fn check_updates() {
-   phoenix_runtime::update::check_now();
-   #[cfg(target_os = "android")]
-   std::thread::spawn(crate::discord_update::check);
 }
 
 #[cfg(target_os = "android")]

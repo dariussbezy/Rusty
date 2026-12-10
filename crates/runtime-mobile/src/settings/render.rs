@@ -342,6 +342,7 @@ impl Settings {
          | Job::Press(
             Press::PickFile
             | Press::OpenSite
+            | Press::OpenManager
             | Press::Measure
             | Press::CheckUpdates
             | Press::CopyId(_)
@@ -366,8 +367,7 @@ impl Settings {
             | Press::ResetThemes
             | Press::ToggleTheming
             | Press::RefreshRepos
-            | Press::RestoreRepo
-            | Press::StartDiscordUpdate,
+            | Press::RestoreRepo,
          )
          | Job::Picked(_)
          | Job::Submit(Field::Setting(..)) => self.rerender_all(None),
@@ -461,14 +461,12 @@ impl Settings {
             self.open_fresh(PageKind::Install)
          },
          Job::Press(Press::EditCode(index)) => self.open_fresh(PageKind::Code(index)),
-         Job::Press(Press::OpenDiscordUpdate) => self.open_fresh(PageKind::DiscordUpdate),
          Job::Press(
             press @ (Press::Toggle(_)
             | Press::Setting(..)
             | Press::Choose(..)
             | Press::ToggleStaff
             | Press::ToggleRemoteShell
-            | Press::ToggleChannel
             | Press::ToggleRepo(_)
             | Press::ToggleHeld(_)
             | Press::ToggleAutoUpdate
@@ -580,13 +578,6 @@ impl Settings {
                   )
                },
             )
-         },
-         PageKind::DiscordUpdate => {
-            #[cfg(target_os = "android")]
-            let sections = super::updater::sections();
-            #[cfg(not(target_os = "android"))]
-            let sections = Vec::new();
-            ("Discord update".to_owned(), sections)
          },
       }
    }

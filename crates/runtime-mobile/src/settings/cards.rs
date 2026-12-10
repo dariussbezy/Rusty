@@ -2,16 +2,10 @@
 //! has no captured layout for. Phoenix's own groups shrink children they do
 //! not know, so these stretch themselves.
 
-use std::sync::atomic::{
-   AtomicU64,
-   Ordering,
-};
-
 use phoenix_ui_mobile::{
    Prop,
    Props,
    ViewKind,
-   motion::Spring,
    prop,
    templates,
 };
@@ -24,7 +18,6 @@ use crate::settings::{
       template_color,
    },
    tree::{
-      Animate,
       Tree,
       text,
    },
@@ -37,24 +30,6 @@ pub const WHITE: i64 = 0xFFFF_FFFF;
 /// captured dark layouts have them; [`template_color`] maps them for light.
 pub const SURFACE: i64 = 0x1497_979F;
 pub const TRACK: i64 = 0x1F97_979F;
-/// Damped past critical (2 * sqrt(200) is about 28.3), so a bar eases into
-/// each new width without overshooting and never moves back.
-#[cfg_attr(not(target_os = "android"), expect(dead_code, reason = "only Android's Discord updater uses it"))]
-const EASE: Spring = Spring {
-   mass:      1.0,
-   stiffness: 200.0,
-   damping:   30.0,
-};
-/// A bar track's width in dp, as its `layout` event last gave it. Every bar
-/// spans its card, so one width serves them all.
-static BAR_WIDTH: AtomicU64 = AtomicU64::new(0);
-
-/// Records a bar track's width, and whether it is the first, which the bars
-/// drawn before it need a refresh for. Later ones apply on the next render,
-/// so bars of slightly different widths cannot refresh each other forever.
-pub fn measured(width: f64) -> bool {
-   width > 0.0 && BAR_WIDTH.swap(width.to_bits(), Ordering::Relaxed) == 0
-}
 
 pub fn card(kids: Vec<Tree>) -> Tree {
    node(
@@ -95,19 +70,6 @@ pub fn column(gap: f64, kids: Vec<Tree>) -> Tree {
          (Prop::GAP, Value::F64(gap)),
       ],
       kids,
-   )
-}
-
-/// A thin line between a card's items.
-pub fn divider() -> Tree {
-   node(
-      ViewKind::View,
-      vec![
-         (prop!("width"), Value::Str("fill".to_owned())),
-         (Prop::HEIGHT, Value::F64(1.0)),
-         (prop!("background"), Value::I64(template_color(TRACK))),
-      ],
-      Vec::new(),
    )
 }
 
@@ -176,21 +138,6 @@ pub fn heading(badge: Tree, title: &str, subtitle: &str, trailing: Option<Tree>)
    row(14.0, kids)
 }
 
-/// A full-width button.
-#[cfg_attr(not(target_os = "android"), expect(dead_code, reason = "only Android's Discord updater uses it"))]
-pub fn button(text_value: &str, press: Press) -> Tree {
-   pressable(
-      vec![
-         (prop!("width"), Value::Str("fill".to_owned())),
-         (Prop::HEIGHT, Value::F64(48.0)),
-         (Prop::RADIUS, Value::F64(10.0)),
-      ],
-      label(text_value, 16.0, 700, WHITE),
-      text_value,
-      press,
-   )
-}
-
 /// A small rounded button for the end of a row.
 pub fn pill(text_value: &str, press: Press) -> Tree {
    pressable(
@@ -230,69 +177,8 @@ fn pressable(mut props: Props, content: Tree, name: &str, press: Press) -> Tree 
    tree
 }
 
-/// A bar filled `fraction` of the way in `color`. Once a track has reported
-/// its width, the fill has one in dp and springs to each new width on the
-/// host; until then it is two flex weights.
-#[cfg_attr(not(target_os = "android"), expect(dead_code, reason = "only Android's Discord updater uses it"))]
-pub fn bar(fraction: f64, height: f64, color: i64) -> Tree {
-   let fill_props = |width: (Prop, Value)| {
-      vec![
-         width,
-         (Prop::HEIGHT, Value::F64(height)),
-         (prop!("background"), Value::I64(color)),
-         (Prop::RADIUS, Value::F64(height / 2.0)),
-      ]
-   };
-   let track = f64::from_bits(BAR_WIDTH.load(Ordering::Relaxed));
-   let kids = if track > 0.0 {
-      let props = fill_props((prop!("width"), Value::F64(track * fraction)));
-      let mut fill = node(ViewKind::View, props.clone(), Vec::new());
-      fill.animate = Some(Animate {
-         worklet: super::batch::switch_worklets().1,
-         other:   props,
-         flipped: false,
-         spring:  EASE,
-      });
-      vec![fill]
-   } else {
-      vec![
-         node(
-            ViewKind::View,
-            fill_props((prop!("flex"), Value::F64(fraction))),
-            Vec::new(),
-         ),
-         node(
-            ViewKind::View,
-            vec![(prop!("flex"), Value::F64(1.0 - fraction))],
-            Vec::new(),
-         ),
-      ]
-   };
-   let mut bar = node(
-      ViewKind::View,
-      vec![
-         (prop!("direction"), Value::Str("row".to_owned())),
-         (prop!("width"), Value::Str("fill".to_owned())),
-         (Prop::HEIGHT, Value::F64(height)),
-         (Prop::RADIUS, Value::F64(height / 2.0)),
-         (prop!("clip"), Value::Bool(true)),
-         (prop!("background"), Value::I64(template_color(TRACK))),
-         (Prop::ON, Value::Arr(vec![text("layout")])),
-      ],
-      kids,
-   );
-   bar.press = Some(Press::Measure);
-   bar
-}
-
 pub fn grow(mut tree: Tree) -> Tree {
    tree.set(prop!("flex"), Some(Value::F64(1.0)));
-   tree
-}
-
-#[cfg_attr(not(target_os = "android"), expect(dead_code, reason = "only Android's Discord updater uses it"))]
-pub fn fixed(mut tree: Tree, width: f64) -> Tree {
-   tree.set(prop!("width"), Some(Value::F64(width)));
    tree
 }
 

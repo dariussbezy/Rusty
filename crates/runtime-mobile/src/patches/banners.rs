@@ -50,9 +50,9 @@ pub enum BannerAction {
    ApplyUpdate,
    /// Opens the site, where iOS users patch a new IPA.
    OpenSite,
-   /// Opens Settings on the Discord update page.
-   #[cfg_attr(not(target_os = "android"), expect(dead_code, reason = "only Android's Discord updater uses it"))]
-   OpenDiscordUpdate,
+   /// Opens Rusty Manager, which installs Android's updates.
+   #[cfg_attr(not(target_os = "android"), expect(dead_code, reason = "only Android has Rusty Manager"))]
+   OpenManager,
    JsCallback,
 }
 
@@ -627,9 +627,9 @@ pub fn pressed(id: u32) -> Vec<Op> {
             log::error!("opening {}: {err}", phoenix_runtime::update::SITE);
          }
       },
-      BannerAction::OpenDiscordUpdate => {
+      BannerAction::OpenManager => {
          #[cfg(target_os = "android")]
-         crate::discord_update::open_page();
+         crate::manager::open();
       },
       BannerAction::JsCallback => {
          if let Some(engine) = phoenix_runtime::engine() {

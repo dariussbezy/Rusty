@@ -18,7 +18,6 @@ mod render;
 mod rows;
 pub mod theme;
 mod tree;
-#[cfg(target_os = "android")] mod updater;
 
 use std::{
    collections::{
@@ -250,24 +249,19 @@ enum Press {
    Setting(usize, usize),
    /// Option `option` of a plugin's select setting.
    Choose(usize, usize, usize),
-   /// Asks the site for Rusty and plugin updates, and on Android for a
-   /// newer Discord.
+   /// Asks the site for Rusty and plugin updates.
    CheckUpdates,
-   /// Apply the pending update in-app (OTA plugins / APK self-updater).
+   /// Applies the plugin updates found, in-app.
    ApplyUpdate,
    /// The site, to get the update [`crate::update`] found.
    OpenSite,
-   /// The page that updates Discord itself, and starting that update.
-   #[cfg_attr(not(target_os = "android"), expect(dead_code, reason = "only Android's Discord updater uses it"))]
-   OpenDiscordUpdate,
-   #[cfg_attr(not(target_os = "android"), expect(dead_code, reason = "only Android's Discord updater uses it"))]
-   StartDiscordUpdate,
+   /// Rusty Manager, which installs Rusty's updates on Android.
+   #[cfg_attr(not(target_os = "android"), expect(dead_code, reason = "only Android has Rusty Manager"))]
+   OpenManager,
    /// A progress bar's track, which reports its width for its fill's spring.
    Measure,
    ToggleStaff,
    ToggleRemoteShell,
-   /// Switches between the stable and prerelease update channels.
-   ToggleChannel,
    Back,
 }
 
@@ -287,7 +281,6 @@ enum PageKind {
    Install,
    Plugin(usize),
    Code(usize),
-   DiscordUpdate,
 }
 
 /// What the UI thread hands to the worker. UI ops must not be sent from the
@@ -532,24 +525,8 @@ pub fn start() {
          }
       }
    });
-   #[cfg(target_os = "android")]
-   thread::spawn(|| {
-      // Sunbird's banner first, since a banner replaces the one showing.
-      phoenix_runtime::update::check_and_notify();
-      crate::discord_update::check();
-   });
-   // Plugins update on their own here too; a newer Rusty shows its notice.
-   #[cfg(not(target_os = "android"))]
+   // Plugins update on their own; a newer Rusty shows its notice.
    thread::spawn(phoenix_runtime::update::check_and_notify);
-}
-
-/// Opens the Discord update page on the worker, over the main page.
-#[cfg(target_os = "android")]
-fn open_discord_update() {
-   if let Some(worker) = WORKER.get() {
-      let _ = worker.send(Job::Press(Press::OpenMain));
-      let _ = worker.send(Job::Press(Press::OpenDiscordUpdate));
-   }
 }
 
 /// Rebuilds the open pages, for state that changed outside them.

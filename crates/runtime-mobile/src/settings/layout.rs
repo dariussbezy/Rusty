@@ -52,10 +52,7 @@ use crate::settings::{
       node,
       row,
    },
-   pages::{
-      channel_section,
-      updates_section,
-   },
+   pages::updates_section,
    rows::{
       InputKind,
       button_row,
@@ -716,7 +713,6 @@ pub fn main_sections() -> Vec<Tree> {
          ),
       ]),
    ]);
-   sections.extend(channel_section());
    sections.push(section("Developer", vec![
       table_row(
          Some(ICON_WRENCH),
