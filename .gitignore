@@ -27,6 +27,7 @@
 !.github/dependabot.yml
 !.github/assets/
 !.github/assets/*.svg
+!.github/assets/*.png
 
 !crates/
 !crates/*/
@@ -43,6 +44,8 @@
 !crates/ui-desktop/src/dashboard.html
 !crates/ui-mobile/src/props.in
 !crates/ui-mobile/src/templates.json
+!crates/patcher/assets/
+!crates/patcher/assets/*.png
 !crates/patcher/keys/
 !crates/patcher/keys/README.md
 !crates/patcher/keys/lineage

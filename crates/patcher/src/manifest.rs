@@ -39,11 +39,13 @@ const ATTR_AUTHORITIES: u32 = 0x0101_0018;
 const ATTR_TASK_AFFINITY: u32 = 0x0101_0012;
 const ATTR_VERSION_CODE: u32 = 0x0101_021B;
 const ATTR_VERSION_NAME: u32 = 0x0101_021C;
+const ATTR_DRAWABLE: u32 = 0x0101_0199;
 
 const TYPE_REFERENCE: u8 = 0x01;
 const TYPE_STRING: u8 = 0x03;
 const TYPE_BOOLEAN: u8 = 0x12;
 const TYPE_INT_DEC: u8 = 0x10;
+const TYPE_INT_COLOR_ARGB8: u8 = 0x1C;
 const NO_STRING: u32 = 0xFFFF_FFFF;
 
 pub struct Patched {
@@ -110,6 +112,52 @@ pub fn read(source: &[u8]) -> Result<Info, Error> {
       return Err(Error::Manifest("no package or versionCode".into()));
    }
    Ok(info)
+}
+
+/// Adaptive icon `source` (binary `<adaptive-icon>` XML) with its
+/// `<background>` drawn in `argb`, or `None` when it is not one.
+pub fn recolor_adaptive_icon(source: &[u8], argb: u32) -> Result<Option<Vec<u8>>, Error> {
+   let bytes = Bytes(source);
+   let chunks = chunks(bytes, source.len())?;
+   let mut pool = None;
+   let mut resource_ids = Vec::new();
+   let mut adaptive = false;
+   let mut background = None;
+   for chunk in &chunks {
+      match chunk.kind(bytes)? {
+         RES_STRING_POOL => pool = Some(Pool::parse(chunk.bytes(bytes)?)?),
+         RES_XML_RESOURCE_MAP => {
+            resource_ids = (0..(chunk.size - 8) / 4)
+               .map(|id| bytes.u32(chunk.at + 8 + 4 * id))
+               .collect::<Result<Vec<u32>, Error>>()?;
+         },
+         RES_XML_START_ELEMENT => {
+            let strings = pool
+               .as_ref()
+               .ok_or_else(|| Error::Manifest("element before the string pool".into()))?;
+            let element = Element::parse(bytes, chunk.at, strings, &resource_ids)?;
+            adaptive |= element.is("adaptive-icon");
+            if element.is("background") {
+               for &attribute in &element.attributes {
+                  if element.resource(attribute)? == Some(ATTR_DRAWABLE) {
+                     background = Some(attribute);
+                  }
+               }
+            }
+         },
+         _ => {},
+      }
+   }
+   let Some(attribute) = background.filter(|_| adaptive) else {
+      return Ok(None);
+   };
+   bytes.slice(attribute..attribute + 20)?;
+   let mut out = source.to_vec();
+   // The raw text goes, and the typed value becomes the color itself.
+   out[attribute + 8..attribute + 12].copy_from_slice(&NO_STRING.to_le_bytes());
+   out[attribute + 15] = TYPE_INT_COLOR_ARGB8;
+   out[attribute + 16..attribute + 20].copy_from_slice(&argb.to_le_bytes());
+   Ok(Some(out))
 }
 
 /// The chunks after the XML header, each checked to fit.

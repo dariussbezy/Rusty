@@ -15,6 +15,7 @@ mod bytes;
 mod dex;
 pub mod frida;
 mod host;
+mod icon;
 mod icon_aliases;
 pub mod ios;
 pub mod manifest;
@@ -532,6 +533,11 @@ fn patch_split<'a>(
       {
          log("resources: restored missing plugin icon aliases");
          replaced[index] = Some(Some(data));
+      } else if let Some(data) =
+         icon::replace(name, || Ok(record.entry(apk).data()?.into_owned()))?
+      {
+         log(&format!("{name}: Rusty's icon"));
+         replaced[index] = Some(Some(data));
       }
    }
 
@@ -960,7 +966,12 @@ pub fn merge_stream<'a, S: zip::Source + ?Sized>(
       let cfg_src = apks[*cfg_idx];
       for record in cfg_records {
          if record.name.starts_with("res/") && names.insert(record.name.clone()) {
-            stream.emit_copy(*cfg_idx, cfg_src, record)?;
+            if let Some(data) = icon::replace(&record.name, || record.contents(cfg_src))? {
+               log(&format!("{}: Rusty's icon", record.name));
+               stream.emit_entry(Entry::stored(record.name.clone(), data)?)?;
+            } else {
+               stream.emit_copy(*cfg_idx, cfg_src, record)?;
+            }
             added += 1;
          }
       }
@@ -1061,6 +1072,14 @@ where
             if let Some(restored) = icon_aliases::restore(&data, Format::Android) {
                log("resources: restored missing plugin icon aliases");
                stream.emit_entry(Entry::stored(record.name.clone(), restored)?)?;
+            } else {
+               stream.emit_copy(base_idx, base_src, record)?;
+            }
+         },
+         name if icon::wanted(name) => {
+            if let Some(data) = icon::replace(name, || record.contents(base_src))? {
+               log(&format!("{name}: Rusty's icon"));
+               stream.emit_entry(Entry::stored(record.name.clone(), data)?)?;
             } else {
                stream.emit_copy(base_idx, base_src, record)?;
             }
