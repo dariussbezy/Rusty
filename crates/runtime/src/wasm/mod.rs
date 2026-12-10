@@ -18,6 +18,7 @@ pub mod completions;
 mod bindings;
 pub mod commands;
 pub mod decorations;
+pub mod design;
 pub mod endpoint;
 pub mod entities;
 pub mod imports;
@@ -203,11 +204,20 @@ pub struct Guest {
    refused:  Option<String>,
 }
 
+/// A settings group's heading, before the spec at index `at`.
+pub(crate) struct Heading {
+   pub(crate) at:          usize,
+   pub(crate) title:       String,
+   pub(crate) description: Option<String>,
+}
+
 /// A plugin's state that outlives its store across restarts.
 pub struct Shared {
    name:        String,
    permissions: Arc<Permissions>,
    specs:       Mutex<Vec<bindings::sunbird::plugin::settings::Spec>>,
+   /// The group headings `define-groups` put among the specs.
+   headings:    Mutex<Vec<Heading>>,
    chosen:      Mutex<BTreeMap<String, Chosen>>,
    storage:     PathBuf,
    io:          Mutex<Io>,
@@ -667,6 +677,7 @@ impl Host {
             name:        name.to_owned(),
             permissions: Arc::new(permissions),
             specs:       Mutex::new(Vec::new()),
+            headings:    Mutex::new(Vec::new()),
             chosen:      Mutex::new(chosen),
             stored:      imports::stored(&storage),
             storage,
@@ -1122,10 +1133,11 @@ impl Plugin {
          state,
          installed: true,
          header: self.header.clone(),
-         settings: specs
-            .iter()
-            .map(|spec| imports::setting_of(spec, chosen.get(&spec.key)))
-            .collect::<Vec<Setting>>(),
+         settings: imports::settings_page(
+            &specs,
+            &lock(&self.shared.headings),
+            &chosen,
+         ),
          permissions: self.shared.permissions.declared(),
       }
    }

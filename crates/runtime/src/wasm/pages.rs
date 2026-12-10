@@ -53,6 +53,9 @@ pub struct NodeData {
    key:                  u32,
    pub(crate) tag:       u32,
    pub(crate) component: ui::Component,
+   /// What a `design` node draws, in place of `component`, which stays an
+   /// empty column so the tree treats it as a container.
+   pub(crate) design:    Option<PageKind>,
    pub(crate) children:  Vec<Arc<Mutex<Self>>>,
    pub(crate) parent:    Weak<Mutex<Self>>,
    /// The platform id while the node is mounted as a button slot's root.
@@ -72,6 +75,7 @@ impl NodeData {
          key: NEXT.fetch_add(1, Ordering::Relaxed),
          tag,
          component,
+         design: None,
          children: Vec::new(),
          parent: Weak::new(),
          mounted: None,
@@ -108,6 +112,9 @@ fn draw(node: &Arc<Mutex<NodeData>>, keys: &mut BTreeMap<u32, Weak<Mutex<NodeDat
 }
 
 fn kind(data: &NodeData) -> PageKind {
+   if let Some(design) = &data.design {
+      return design.clone();
+   }
    match &data.component {
       ui::Component::Row(stack) => {
          PageKind::Row {

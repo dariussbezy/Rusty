@@ -15,6 +15,7 @@ world base {
    import storage;
    import settings;
    import ui;
+   import design;
    import tweaks;
    import appearance;
    import commands;

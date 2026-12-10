@@ -29,7 +29,7 @@ impl<'js> IntoJs<'js> for Control {
          Self::Select { chosen, .. } => chosen.into_js(ctx),
          Self::Multi { chosen, .. } => chosen.into_js(ctx),
          Self::Number(number) => number.into_js(ctx),
-         Self::Button | Self::Notice { .. } => Ok(Value::new_undefined(ctx.clone())),
+         Self::Button | Self::Notice { .. } | Self::Heading => Ok(Value::new_undefined(ctx.clone())),
       }
    }
 }
@@ -43,7 +43,7 @@ impl Engine {
                .borrow()
                .get(plugin)
                .and_then(|list| list.iter().find(|definition| definition.key == key))
-               .is_some_and(|definition| matches!(definition.kind, Kind::Notice { .. }))
+               .is_some_and(|definition| matches!(definition.kind, Kind::Notice { .. } | Kind::Heading))
          });
          // A notice carries no value, so a generic setter must not persist one
          // or run its callback.
@@ -136,6 +136,7 @@ pub enum Kind<'js> {
    Notice {
       danger: bool,
    },
+   Heading,
 }
 
 impl Kind<'_> {
@@ -178,6 +179,7 @@ impl Kind<'_> {
          (Self::Number(default), _) => Control::Number(*default),
          (Self::Button(_), _) => Control::Button,
          (Self::Notice { danger }, _) => Control::Notice { danger: *danger },
+         (Self::Heading, _) => Control::Heading,
       }
    }
 }
@@ -258,6 +260,7 @@ fn setting_kind<'js>(ctx: &Ctx<'js>, key: &str, spec: &Object<'js>) -> rquickjs:
       },
       "number" => Kind::Number(spec.get::<_, Option<f64>>("default")?.unwrap_or_default()),
       "button" => Kind::Button(spec.get("onPress")?),
+      "heading" => Kind::Heading,
       "notice" => {
          Kind::Notice {
             danger: match spec.get::<_, Option<String>>("variant")?.as_deref() {
@@ -361,7 +364,7 @@ fn define<'js>(
 
    let values = Object::new(ctx.clone())?;
    for definition in &definitions {
-      if matches!(definition.kind, Kind::Button(_) | Kind::Notice { .. }) {
+      if matches!(definition.kind, Kind::Button(_) | Kind::Notice { .. } | Kind::Heading) {
          continue;
       }
       let (owner, key) = (plugin.to_owned(), definition.key.clone());

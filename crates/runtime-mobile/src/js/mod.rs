@@ -59,6 +59,9 @@ pub struct Mobile<'js> {
    /// Open full-screen plugin pages (`phoenix.ui.openPage`) and their button
    /// callbacks, by page id.
    pub open_pages:    RefCell<HashMap<u32, (String, Vec<Function<'js>>)>>,
+   /// Open `openPage({ root })` pages and each node's callback by its key,
+   /// by page id.
+   pub open_trees:    RefCell<HashMap<u32, (String, HashMap<u32, Function<'js>>)>>,
    /// Active in-app notification banner tap callbacks (`phoenix.ui.notify`), by
    /// banner id.
    pub banners:       RefCell<HashMap<u32, (String, Function<'js>)>>,
@@ -103,6 +106,9 @@ pub fn unload(ctx: &Ctx<'_>, name: &str) {
       .retain(|_, (plugin, _)| plugin != name);
    for id in take_owned(&registry.open_pages, name) {
       patches::pages::close_page(id);
+   }
+   for id in take_owned(&registry.open_trees, name) {
+      patches::tree::close_js(id);
    }
    for id in take_owned(&registry.banners, name) {
       patches::banners::dismiss_banner(id);

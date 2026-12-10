@@ -70,8 +70,10 @@ mod zipped;
 pub use platform::{
    Align,
    BannerPicture,
+   ButtonSize,
    ButtonSpec,
    ButtonStyle,
+   ButtonVariant,
    ChoiceSpec,
    CommandOutcome,
    CommandRefusal,
@@ -106,6 +108,7 @@ pub use platform::{
    TapModifiers,
    TextStyle,
    ThemeInfo,
+   Trailing,
    Tweak,
    UiRefusal,
    WasmAction,
@@ -442,6 +445,9 @@ pub enum Control {
    Notice {
       danger: bool,
    },
+   /// Starts a titled group of the settings after it, until the next
+   /// heading; its description goes under the group.
+   Heading,
 }
 
 impl Control {

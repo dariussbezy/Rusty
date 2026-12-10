@@ -122,7 +122,8 @@ fn submit(field: Field) {
             | Control::Select { .. }
             | Control::Multi { .. }
             | Control::Button
-            | Control::Notice { .. } => return,
+            | Control::Notice { .. }
+            | Control::Heading => return,
          };
          phoenix_runtime::set_setting(&plugin.name, &setting.key, value);
       },

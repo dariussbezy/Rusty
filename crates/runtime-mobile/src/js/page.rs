@@ -1,10 +1,25 @@
 //! Profile tab pages drawn from blocks, and full-screen pages from
-//! `phoenix.ui.openPage`.
+//! `phoenix.ui.openPage`: sections, or a tree of components drawn like a wasm
+//! plugin's page, Discord's table groups, rows and buttons included.
+
+use std::collections::HashMap;
 
 use phoenix_runtime::js::{
    Engine,
    checked_icon,
    image_allowed,
+};
+use phoenix_runtime::{
+   Align,
+   ButtonSize,
+   ButtonVariant,
+   IconSpec,
+   PageEvent,
+   PageKind,
+   PageNode,
+   Space,
+   TextStyle,
+   Trailing,
 };
 use rquickjs::{
    CatchResultExt,
@@ -252,6 +267,9 @@ pub fn add_page<'js>(ctx: &Ctx<'js>, plugin: &str, ui: &Object<'js>) -> rquickjs
          let title = options
             .get::<_, Option<String>>("title")?
             .unwrap_or_else(|| owner.clone());
+         if let Some(root) = options.get::<_, Option<Object<'js>>>("root")? {
+            return open_tree(&ctx, &owner, id, title, &root);
+         }
          let raw_sections = options
             .get::<_, Option<Vec<Object<'js>>>>("sections")?
             .unwrap_or_default();
@@ -320,4 +338,305 @@ pub fn add_page<'js>(ctx: &Ctx<'js>, plugin: &str, ui: &Object<'js>) -> rquickjs
       })?,
    )?;
    Ok(())
+}
+
+/// Each node's callback on one tree page, by key.
+type Callbacks<'js> = HashMap<u32, Function<'js>>;
+
+/// `openPage({ root })`: draws `root` and hands back `update` and `close`.
+fn open_tree<'js>(
+   ctx: &Ctx<'js>,
+   plugin: &str,
+   id: u32,
+   title: String,
+   root: &Object<'js>,
+) -> rquickjs::Result<Object<'js>> {
+   let mut callbacks = Callbacks::new();
+   let tree = tree_node(ctx, plugin, root, &mut callbacks, &mut 0)?;
+   ctx.userdata::<Mobile<'js>>()
+      .ok_or_else(|| Exception::throw_internal(ctx, "no registry"))?
+      .open_trees
+      .borrow_mut()
+      .insert(id, (plugin.to_owned(), callbacks));
+   patches::tree::open_js(id, title, &tree);
+   let handle = Object::new(ctx.clone())?;
+   let owner = plugin.to_owned();
+   handle.set(
+      "update",
+      Function::new(ctx.clone(), move |ctx: Ctx<'js>, root: Object<'js>| {
+         let mut callbacks = Callbacks::new();
+         let tree = tree_node(&ctx, &owner, &root, &mut callbacks, &mut 0)?;
+         let registry = ctx
+            .userdata::<Mobile<'js>>()
+            .ok_or_else(|| Exception::throw_internal(&ctx, "no registry"))?;
+         let mut trees = registry.open_trees.borrow_mut();
+         // A page the user closed stays closed.
+         let Some((_, kept)) = trees.get_mut(&id) else {
+            return Ok(());
+         };
+         *kept = callbacks;
+         drop(trees);
+         patches::tree::update_js(id, &tree);
+         Ok::<_, rquickjs::Error>(())
+      })?,
+   )?;
+   handle.set(
+      "close",
+      Function::new(ctx.clone(), move |ctx: Ctx<'js>| {
+         if let Some(registry) = ctx.userdata::<Mobile<'js>>() {
+            registry.open_trees.borrow_mut().remove(&id);
+         }
+         patches::tree::close_js(id);
+      })?,
+   )?;
+   Ok(handle)
+}
+
+/// Runs the callback of the node `event` names on tree page `page`, or
+/// forgets the page when the user closed it.
+pub fn tree_event(engine: &Engine, page: u32, event: PageEvent) {
+   engine.with(|ctx| {
+      let Some(registry) = ctx.userdata::<Mobile<'_>>() else {
+         return;
+      };
+      let key = match &event {
+         PageEvent::Pressed(key) | PageEvent::Toggled(key, _) | PageEvent::Typed(key, _) => *key,
+         PageEvent::Dismissed => {
+            registry.open_trees.borrow_mut().remove(&page);
+            return;
+         },
+      };
+      let found = registry
+         .open_trees
+         .borrow()
+         .get(&page)
+         .and_then(|(plugin, callbacks)| Some((plugin.clone(), callbacks.get(&key)?.clone())));
+      let Some((plugin, callback)) = found else {
+         return;
+      };
+      let result = match event {
+         PageEvent::Toggled(_, on) => callback.call::<_, Value<'_>>((on,)),
+         PageEvent::Typed(_, text) => callback.call::<_, Value<'_>>((text,)),
+         PageEvent::Pressed(_) | PageEvent::Dismissed => callback.call::<_, Value<'_>>(()),
+      };
+      if let Err(err) = result.catch(&ctx) {
+         log::error!("[{plugin}] page: {err}");
+      }
+   });
+}
+
+fn string(object: &Object<'_>, key: &str) -> rquickjs::Result<Option<String>> {
+   object.get::<_, Option<String>>(key)
+}
+
+fn flag(object: &Object<'_>, key: &str) -> rquickjs::Result<bool> {
+   Ok(object.get::<_, Option<bool>>(key)?.unwrap_or(false))
+}
+
+fn space(object: &Object<'_>) -> rquickjs::Result<Space> {
+   Ok(match string(object, "gap")?.as_deref() {
+      Some("none") => Space::None,
+      Some("xs") => Space::Xs,
+      Some("md") => Space::Md,
+      Some("lg") => Space::Lg,
+      Some("xl") => Space::Xl,
+      _ => Space::Sm,
+   })
+}
+
+fn alignment(object: &Object<'_>) -> rquickjs::Result<Align> {
+   Ok(match string(object, "align")?.as_deref() {
+      Some("center") => Align::Center,
+      Some("end") => Align::End,
+      Some("stretch") => Align::Stretch,
+      _ => Align::Start,
+   })
+}
+
+/// A `res://` drawable or an image link the plugin may load, as an icon.
+fn icon<'js>(ctx: &Ctx<'js>, plugin: &str, object: &Object<'js>) -> rquickjs::Result<Option<IconSpec>> {
+   Ok(checked_icon(ctx, plugin, string(object, "icon")?)?.map(IconSpec::Url))
+}
+
+/// What a row shows at its end: `"arrow"`, or `{ value }`, `{ switch }`,
+/// `{ checkbox }` or `{ radio }`.
+fn trailing<'js>(object: &Object<'js>) -> rquickjs::Result<Trailing> {
+   let Some(value) = object.get::<_, Option<Value<'js>>>("trailing")? else {
+      return Ok(Trailing::None);
+   };
+   if let Some(text) = value.as_string() {
+      return Ok(if text.to_string()? == "arrow" {
+         Trailing::Arrow
+      } else {
+         Trailing::None
+      });
+   }
+   let Some(end) = value.as_object() else {
+      return Ok(Trailing::None);
+   };
+   Ok(if let Some(text) = string(end, "value")? {
+      Trailing::Value(text)
+   } else if let Some(on) = end.get::<_, Option<bool>>("switch")? {
+      Trailing::Switch(on)
+   } else if let Some(on) = end.get::<_, Option<bool>>("checkbox")? {
+      Trailing::Checkbox(on)
+   } else if let Some(on) = end.get::<_, Option<bool>>("radio")? {
+      Trailing::Radio(on)
+   } else {
+      Trailing::None
+   })
+}
+
+/// `object` and everything under it as a page node, numbering nodes in order
+/// from `next` and keeping their callbacks in `callbacks`.
+fn tree_node<'js>(
+   ctx: &Ctx<'js>,
+   plugin: &str,
+   object: &Object<'js>,
+   callbacks: &mut Callbacks<'js>,
+   next: &mut u32,
+) -> rquickjs::Result<PageNode> {
+   let key = *next;
+   *next += 1;
+   let kind_name = string(object, "type")?.unwrap_or_default();
+   // Keeps the node's `name` callback, unless it has one already.
+   let keep = |callbacks: &mut Callbacks<'js>, name: &str| -> rquickjs::Result<()> {
+      if !callbacks.contains_key(&key)
+         && let Some(callback) = object.get::<_, Option<Function<'js>>>(name)?
+      {
+         callbacks.insert(key, callback);
+      }
+      Ok(())
+   };
+   let kind = match kind_name.as_str() {
+      "column" => {
+         PageKind::Column {
+            gap:   space(object)?,
+            align: alignment(object)?,
+         }
+      },
+      "row" => {
+         PageKind::Row {
+            gap:   space(object)?,
+            align: alignment(object)?,
+            wrap:  flag(object, "wrap")?,
+         }
+      },
+      "scroll" => {
+         PageKind::Scroll {
+            max_height: object.get::<_, Option<u32>>("maxHeight")?,
+            columns:    object.get::<_, Option<u8>>("columns")?.unwrap_or(1),
+         }
+      },
+      "text" => {
+         PageKind::Text {
+            text:  string(object, "text")?.unwrap_or_default(),
+            style: match string(object, "style")?.as_deref() {
+               Some("muted") => TextStyle::Muted,
+               Some("heading") => TextStyle::Heading,
+               Some("label") => TextStyle::Label,
+               Some("code") => TextStyle::Code { highlight: flag(object, "highlight")? },
+               _ => TextStyle::Body,
+            },
+            color: object.get::<_, Option<u32>>("color")?,
+         }
+      },
+      "group" => {
+         PageKind::Group {
+            title:       string(object, "title")?,
+            description: string(object, "description")?,
+         }
+      },
+      "tableRow" => {
+         let trailing = trailing(object)?;
+         // A switch, checkbox or radio reports its new state to onChange;
+         // anything else runs onPress.
+         let changes = matches!(
+            trailing,
+            Trailing::Switch(_) | Trailing::Checkbox(_) | Trailing::Radio(_)
+         );
+         if changes {
+            keep(callbacks, "onChange")?;
+         }
+         keep(callbacks, "onPress")?;
+         PageKind::TableRow {
+            label: string(object, "label")?.unwrap_or_default(),
+            sub_label: string(object, "subLabel")?,
+            icon: icon(ctx, plugin, object)?,
+            trailing,
+            danger: flag(object, "danger")?,
+            disabled: flag(object, "disabled")?,
+         }
+      },
+      "button" => {
+         keep(callbacks, "onPress")?;
+         PageKind::DesignButton {
+            text:     string(object, "text")?.unwrap_or_default(),
+            icon:     icon(ctx, plugin, object)?,
+            variant:  match string(object, "variant")?.as_deref() {
+               Some("secondary") => ButtonVariant::Secondary,
+               Some("tertiary") => ButtonVariant::Tertiary,
+               Some("destructive") => ButtonVariant::Destructive,
+               _ => ButtonVariant::Primary,
+            },
+            size:     match string(object, "size")?.as_deref() {
+               Some("sm") => ButtonSize::Small,
+               Some("lg") => ButtonSize::Large,
+               _ => ButtonSize::Medium,
+            },
+            disabled: flag(object, "disabled")?,
+            grow:     flag(object, "grow")?,
+         }
+      },
+      "input" => {
+         keep(callbacks, "onChange")?;
+         PageKind::Input {
+            text:        string(object, "value")?.unwrap_or_default(),
+            placeholder: string(object, "placeholder")?.unwrap_or_default(),
+            search:      flag(object, "search")?,
+            multiline:   flag(object, "multiline")?,
+         }
+      },
+      "image" => {
+         let url = string(object, "url")?.unwrap_or_default();
+         if !image_allowed(ctx, plugin, &url) {
+            return Err(Exception::throw_type(
+               ctx,
+               "images off Discord's CDN need http on the plugin's // @permissions line",
+            ));
+         }
+         PageKind::Image {
+            url,
+            width: object.get::<_, Option<u32>>("width")?.unwrap_or(48),
+            height: object.get::<_, Option<u32>>("height")?.unwrap_or(48),
+         }
+      },
+      "icon" => {
+         match icon(ctx, plugin, object)? {
+            Some(icon) => PageKind::Icon(icon),
+            None => PageKind::Divider,
+         }
+      },
+      "divider" => PageKind::Divider,
+      other => {
+         return Err(Exception::throw_type(
+            ctx,
+            &format!(
+               "openPage: unknown node type {other:?}, expected column, row, scroll, text, group, \
+                tableRow, button, input, image, icon or divider"
+            ),
+         ));
+      },
+   };
+   let mut children = Vec::new();
+   if let Some(kids) = object.get::<_, Option<Vec<Object<'js>>>>("children")? {
+      for kid in &kids {
+         children.push(tree_node(ctx, plugin, kid, callbacks, next)?);
+      }
+   }
+   Ok(PageNode {
+      key,
+      kind,
+      children,
+   })
 }

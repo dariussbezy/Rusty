@@ -268,6 +268,13 @@ fn setting_section(plugin: &str, setting: &phoenix_runtime::Setting) -> ModalSec
             danger: *danger,
          }
       },
+      Control::Heading => {
+         ModalSection::Notice {
+            title:  setting.title.clone(),
+            text:   setting.description.clone().unwrap_or_default(),
+            danger: false,
+         }
+      },
       Control::Text(value) => {
          ModalSection::Field {
             id:          format!("sunbird-set-{plugin}-{key}"),

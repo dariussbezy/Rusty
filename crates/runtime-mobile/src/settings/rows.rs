@@ -71,6 +71,18 @@ fn section_with_title(title: &str, rows: Vec<Tree>, title_color: Option<i64>) ->
    section
 }
 
+/// `section` with `note` under its rows, like the description under
+/// Valenced's table row groups.
+pub fn section_with_note(title: &str, rows: Vec<Tree>, note: Option<&str>) -> Tree {
+   let mut section = section(title, rows);
+   if let Some(note) = note.filter(|note| !note.is_empty()) {
+      let mut line = super::cards::label(note, 12.0, 500, Color::Muted.argb());
+      line.set(Prop::PADDING, Some(Value::Rect([16.0, 8.0, 16.0, 0.0])));
+      section.kids.push(line);
+   }
+   section
+}
+
 /// `root > row > [icon, text, chevron]`
 pub fn button_row(title: &str, icon: &str, press: Option<Press>, chevron: bool) -> Tree {
    let mut root = Tree::from_template(&templates().button_row);

@@ -53,8 +53,19 @@ interface settings {
       none,
    }
 
+   /// Settings under a heading, like the titled groups of Discord's settings.
+   record group {
+      title: string,
+      /// A note under the group's rows.
+      description: option<string>,
+      specs: list<spec>,
+   }
+
    /// Calling it again replaces the page.
    define: func(specs: list<spec>);
+   /// `define` with the settings in titled groups, in order. Calling either again replaces the
+   /// page.
+   define-groups: func(groups: list<group>);
    get: func(key: string) -> value;
 }
 

@@ -14,6 +14,7 @@ use crate::settings::{
       button_row,
       notice_section,
       section,
+      section_with_note,
       select_row,
       switch_row,
       text_field,
@@ -21,18 +22,15 @@ use crate::settings::{
    tree::Tree,
 };
 
-/// A plugin's settings page, like Valenced's: its settings only. Everything
-/// else is on the options sheet the Plugins page opens.
+/// A plugin's settings page, like Valenced's: its settings only, in the
+/// order the plugin lists them. Everything else is on the options sheet the
+/// Plugins page opens.
 pub fn plugin_sections(index: usize, plugin: &PluginInfo) -> Vec<Tree> {
-   let (rows, fields) = setting_controls(index, plugin);
    let mut sections = Vec::new();
    if let PluginState::Failed(error) = &plugin.state {
       sections.push(notice_section("Failed", error, true));
    }
-   if !rows.is_empty() {
-      sections.push(section("Settings", rows));
-   }
-   sections.extend(fields);
+   sections.extend(setting_sections(index, plugin));
    if plugin.settings.is_empty() {
       sections.push(notice_section("No settings", "This plugin has nothing to set.", false));
    }
@@ -54,9 +52,35 @@ pub fn plugin_sections(index: usize, plugin: &PluginInfo) -> Vec<Tree> {
    sections
 }
 
-fn setting_controls(index: usize, plugin: &PluginInfo) -> (Vec<Tree>, Vec<Tree>) {
-   let mut rows = Vec::new();
-   let mut fields = Vec::new();
+/// Rows gathered under one heading until the next.
+struct Group {
+   title: String,
+   note:  Option<String>,
+   rows:  Vec<Tree>,
+}
+
+impl Group {
+   /// Ends this group, starting the next under `title` with `note` under it.
+   fn close(&mut self, sections: &mut Vec<Tree>, title: &str, note: Option<&str>) {
+      let rows = std::mem::take(&mut self.rows);
+      if !rows.is_empty() {
+         sections.push(section_with_note(&self.title, rows, self.note.as_deref()));
+      }
+      title.clone_into(&mut self.title);
+      self.note = note.map(str::to_owned);
+   }
+}
+
+/// The settings in the plugin's order. Switches and buttons gather in groups
+/// that each heading starts, like Discord's titled settings groups, and
+/// fields, choices and notices are groups of their own.
+fn setting_sections(index: usize, plugin: &PluginInfo) -> Vec<Tree> {
+   let mut sections = Vec::new();
+   let mut group = Group {
+      title: "Settings".to_owned(),
+      note:  None,
+      rows:  Vec::new(),
+   };
    for (at, setting) in plugin.settings.iter().enumerate() {
       let press = Press::Setting(index, at);
       let description = setting.description.as_deref();
@@ -71,8 +95,9 @@ fn setting_controls(index: usize, plugin: &PluginInfo) -> (Vec<Tree>, Vec<Tree>)
          section(&setting.title, vec![input])
       };
       match &setting.control {
+         Control::Heading => group.close(&mut sections, &setting.title, description),
          Control::Switch(on) => {
-            rows.push(switch_row(
+            group.rows.push(switch_row(
                None,
                &setting.title,
                description,
@@ -86,19 +111,30 @@ fn setting_controls(index: usize, plugin: &PluginInfo) -> (Vec<Tree>, Vec<Tree>)
             if let Some(inner) = row.kids.first_mut() {
                inner.kids.remove(0);
             }
-            rows.push(row);
+            group.rows.push(row);
          },
          Control::Notice { danger } => {
-            fields.push(notice_section(
+            group.close(&mut sections, "", None);
+            sections.push(notice_section(
                &setting.title,
                description.unwrap_or(""),
                *danger,
             ));
          },
-         Control::Text(current) => fields.push(field(current, InputKind::Text)),
-         Control::Secret(current) => fields.push(field(current, InputKind::Secret)),
-         Control::Number(number) => fields.push(field(&number.to_string(), InputKind::Number)),
+         Control::Text(current) => {
+            group.close(&mut sections, "", None);
+            sections.push(field(current, InputKind::Text));
+         },
+         Control::Secret(current) => {
+            group.close(&mut sections, "", None);
+            sections.push(field(current, InputKind::Secret));
+         },
+         Control::Number(number) => {
+            group.close(&mut sections, "", None);
+            sections.push(field(&number.to_string(), InputKind::Number));
+         },
          Control::Select { options, chosen } => {
+            group.close(&mut sections, "", None);
             let rows = (0..)
                .zip(options)
                .map(|(option, choice)| {
@@ -109,9 +145,10 @@ fn setting_controls(index: usize, plugin: &PluginInfo) -> (Vec<Tree>, Vec<Tree>)
                   )
                })
                .collect();
-            fields.push(section(&setting.title, rows));
+            sections.push(section_with_note(&setting.title, rows, description));
          },
          Control::Multi { options, chosen } => {
+            group.close(&mut sections, "", None);
             let rows = (0..)
                .zip(options)
                .map(|(option, choice)| {
@@ -122,9 +159,10 @@ fn setting_controls(index: usize, plugin: &PluginInfo) -> (Vec<Tree>, Vec<Tree>)
                   )
                })
                .collect();
-            fields.push(section(&setting.title, rows));
+            sections.push(section_with_note(&setting.title, rows, description));
          },
       }
    }
-   (rows, fields)
+   group.close(&mut sections, "", None);
+   sections
 }

@@ -515,9 +515,56 @@ pub fn setting_of(spec: &settings::Spec, chosen: Option<&Chosen>) -> Setting {
    }
 }
 
+/// The settings page: each spec as the user has it, with the group headings
+/// among them.
+pub fn settings_page(
+   specs: &[settings::Spec],
+   headings: &[super::Heading],
+   chosen: &BTreeMap<String, Chosen>,
+) -> Vec<Setting> {
+   let mut page = Vec::with_capacity(specs.len() + headings.len());
+   let mut next = headings.iter().peekable();
+   for (at, spec) in specs.iter().enumerate() {
+      while let Some(heading) = next.next_if(|heading| heading.at <= at) {
+         page.push(heading_setting(heading));
+      }
+      page.push(setting_of(spec, chosen.get(&spec.key)));
+   }
+   page.extend(next.map(heading_setting));
+   page
+}
+
+fn heading_setting(heading: &super::Heading) -> Setting {
+   Setting {
+      key:         String::new(),
+      title:       heading.title.clone(),
+      description: heading.description.clone(),
+      control:     Control::Heading,
+      multiline:   false,
+   }
+}
+
 impl settings::Host for Guest {
    fn define(&mut self, specs: Vec<settings::Spec>) {
       *lock(&self.plugin.specs) = specs;
+      lock(&self.plugin.headings).clear();
+      self.sync_holds();
+      crate::refresh_settings();
+   }
+
+   fn define_groups(&mut self, groups: Vec<settings::Group>) {
+      let mut specs = Vec::new();
+      let mut headings = Vec::with_capacity(groups.len());
+      for group in groups {
+         headings.push(super::Heading {
+            at:          specs.len(),
+            title:       group.title,
+            description: group.description,
+         });
+         specs.extend(group.specs);
+      }
+      *lock(&self.plugin.specs) = specs;
+      *lock(&self.plugin.headings) = headings;
       self.sync_holds();
       crate::refresh_settings();
    }
@@ -536,7 +583,9 @@ impl settings::Host for Guest {
          Control::Text(text) | Control::Secret(text) => settings::Value::Text(text),
          Control::Select { chosen, .. } => settings::Value::Text(chosen),
          Control::Number(number) => settings::Value::Number(number),
-         Control::Multi { .. } | Control::Button | Control::Notice { .. } => settings::Value::None,
+         Control::Multi { .. } | Control::Button | Control::Notice { .. } | Control::Heading => {
+            settings::Value::None
+         },
       }
    }
 }
@@ -2107,7 +2156,7 @@ impl ui::HostNode for Guest {
       self.allowed(&component)?;
       let tree = self.tree(&node)?;
       let mut data = lock(&tree);
-      if kind_of(&data.component) != kind_of(&component) {
+      if data.design.is_some() || kind_of(&data.component) != kind_of(&component) {
          return Err(ui::UiError::WrongKind);
       }
       data.component = component;
@@ -2201,7 +2250,7 @@ impl ui::HostNode for Guest {
 }
 
 impl Guest {
-   fn tree(&self, node: &Resource<Node>) -> Result<Arc<Mutex<NodeData>>, ui::UiError> {
+   pub(crate) fn tree(&self, node: &Resource<Node>) -> Result<Arc<Mutex<NodeData>>, ui::UiError> {
       self
          .table
          .get(node)

@@ -55,6 +55,10 @@ struct Setting {
    secret:      bool,
    /// What the switch holds while on: a `Tweak` variant or a view id to hide.
    holds:       Option<TokenStream>,
+   /// Starts a titled group with this setting, like Discord's settings groups.
+   group:       Option<LitStr>,
+   /// The note under the group this setting starts.
+   note:        Option<LitStr>,
 }
 
 impl Setting {
@@ -85,9 +89,13 @@ impl Setting {
             } else if meta.path.is_ident("hide") {
                let id: LitStr = meta.value()?.parse()?;
                setting.holds = Some(quote!(Hide(#id.to_owned())));
+            } else if meta.path.is_ident("group") {
+               setting.group = Some(meta.value()?.parse()?);
+            } else if meta.path.is_ident("note") {
+               setting.note = Some(meta.value()?.parse()?);
             } else {
                return Err(meta.error(
-                  "expected key, title, description, default, multiline, secret, tweak or hide",
+                  "expected key, title, description, default, multiline, secret, tweak, hide,                    group or note",
                ));
             }
             Ok(())
@@ -195,23 +203,60 @@ pub fn derive_settings(input: &DeriveInput) -> syn::Result<TokenStream> {
    let settings = quote!(crate::sunbird::plugin::settings);
    let key_ty = format_ident!("{ty}Key");
    let (mut specs, mut loads, mut variants, mut keys) = (vec![], vec![], vec![], vec![]);
+   // Each group's title, note and specs, when any setting starts one.
+   let mut groups: Vec<(TokenStream, TokenStream, Vec<TokenStream>)> = Vec::new();
    for field in &fields.named {
       let name = field
          .ident
          .as_ref()
          .ok_or_else(|| syn::Error::new(field.span(), "unnamed"))?;
-      let (key, spec, load) = Setting::parse(field)?.tokens(field, &settings)?;
+      let setting = Setting::parse(field)?;
+      if let Some(title) = &setting.group {
+         let note = setting.note.as_ref().map_or_else(
+            || quote!(None),
+            |note| quote!(Some(#note.to_owned())),
+         );
+         groups.push((quote!(#title.to_owned()), note, Vec::new()));
+      } else if setting.note.is_some() {
+         return Err(syn::Error::new(field.span(), "note needs a group on the same setting"));
+      }
+      let (key, spec, load) = setting.tokens(field, &settings)?;
+      if let Some((_, _, grouped)) = groups.last_mut() {
+         grouped.push(spec.clone());
+      }
       specs.push(spec);
       loads.push(quote!(#name: #load));
       let variant = format_ident!("{}", pascal(&name.to_string()));
       keys.push(quote!(#key => Ok(Self::#variant)));
       variants.push(variant);
    }
+   // Settings before the first group go first, in a group without a title.
+   let define = if groups.is_empty() {
+      quote!(#settings::define(&[#(#specs),*]);)
+   } else {
+      let grouped: usize = groups.iter().map(|(_, _, specs)| specs.len()).sum();
+      let ungrouped = &specs[..specs.len() - grouped];
+      let leading = (!ungrouped.is_empty()).then(|| {
+         quote!(#settings::Group {
+            title: String::new(),
+            description: None,
+            specs: vec![#(#ungrouped),*],
+         },)
+      });
+      let groups = groups.iter().map(|(title, note, specs)| {
+         quote!(#settings::Group {
+            title: #title,
+            description: #note,
+            specs: vec![#(#specs),*],
+         })
+      });
+      quote!(#settings::define_groups(&[#leading #(#groups),*]);)
+   };
    Ok(quote! {
       impl #ty {
          /// Puts the settings page up, replacing any earlier one.
          fn define() {
-            #settings::define(&[#(#specs),*]);
+            #define
          }
 
          /// Every setting as saved, or its default.

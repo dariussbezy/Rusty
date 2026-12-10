@@ -17,13 +17,16 @@ use std::{
 
 use phoenix_runtime::{
    Align,
+   ButtonSize,
    ButtonStyle,
+   ButtonVariant,
    IconSpec,
    PageEvent,
    PageKind,
    PageNode,
    PageSpec,
    TextStyle,
+   Trailing,
 };
 use phoenix_ui_mobile::{
    Prop,
@@ -56,11 +59,13 @@ const LINE: i64 = 0x33F6_F6F7;
 /// Phone page ids for wasm pages, clear of the ones JS pages count up from.
 const FIRST_PAGE: u32 = 1 << 31;
 
-/// The wasm host's page behind a phone page id.
+/// The page behind a phone page id: a wasm host page, or a JS plugin's
+/// `openPage({ root })`.
 struct Shown {
    id:  u64,
    /// The profile tab and profile a tab's page is drawn on.
    tab: Option<(ContributionId, Place)>,
+   js:  bool,
 }
 
 static PAGES: LazyLock<Mutex<HashMap<u32, Shown>>> = LazyLock::new(Mutex::default);
@@ -72,7 +77,7 @@ fn pages() -> MutexGuard<'static, HashMap<u32, Shown>> {
 fn phone_page(id: u64) -> Option<(u32, Option<(ContributionId, Place)>)> {
    pages()
       .iter()
-      .find(|(_, shown)| shown.id == id)
+      .find(|(_, shown)| !shown.js && shown.id == id)
       .map(|(page, shown)| (*page, shown.tab.clone()))
 }
 
@@ -84,7 +89,11 @@ fn next_page() -> u32 {
 
 pub fn open(id: u64, page: &PageSpec) {
    let phone = next_page();
-   pages().insert(phone, Shown { id, tab: None });
+   pages().insert(phone, Shown {
+      id,
+      tab: None,
+      js: false,
+   });
    queue(Job::OpenTree {
       id:    phone,
       title: page.title.clone(),
@@ -99,6 +108,7 @@ pub fn show_tab(tab: ContributionId, user: u64, id: u64, page: &PageSpec) {
    pages().insert(phone, Shown {
       id,
       tab: Some((tab, place.clone())),
+      js: false,
    });
    queue(Job::Evaluated(tab, place, Outcome::Tree {
       page: phone,
@@ -144,17 +154,69 @@ pub fn closed(page: u32) -> bool {
       return false;
    }
    let shown = pages().remove(&page);
-   if let Some(shown) = shown {
-      phoenix_runtime::wasm_page_event(shown.id, PageEvent::Dismissed);
+   match shown {
+      Some(shown) if shown.js => js_event(shown.id, PageEvent::Dismissed),
+      Some(shown) => phoenix_runtime::wasm_page_event(shown.id, PageEvent::Dismissed),
+      None => {},
    }
    true
 }
 
 /// Sends a press, a toggle or typing on phone page `page` to its plugin.
 pub fn event(page: u32, event: PageEvent) {
-   let id = pages().get(&page).map(|shown| shown.id);
-   if let Some(id) = id {
-      phoenix_runtime::wasm_page_event(id, event);
+   let shown = pages().get(&page).map(|shown| (shown.id, shown.js));
+   match shown {
+      Some((id, true)) => js_event(id, event),
+      Some((id, false)) => phoenix_runtime::wasm_page_event(id, event),
+      None => {},
+   }
+}
+
+fn js_event(id: u64, event: PageEvent) {
+   if let (Ok(page), Some(engine)) = (u32::try_from(id), phoenix_runtime::engine()) {
+      crate::js::page::tree_event(&engine, page, event);
+   }
+}
+
+/// The phone page showing JS page `page`.
+fn js_phone(page: u32) -> Option<u32> {
+   pages()
+      .iter()
+      .find(|(_, shown)| shown.js && shown.id == u64::from(page))
+      .map(|(phone, _)| *phone)
+}
+
+/// Opens JS plugin page `page` (`phoenix.ui.openPage({ root })`) drawing
+/// `root`.
+pub fn open_js(page: u32, title: String, root: &PageNode) {
+   let phone = next_page();
+   pages().insert(phone, Shown {
+      id:  u64::from(page),
+      tab: None,
+      js:  true,
+   });
+   queue(Job::OpenTree {
+      id: phone,
+      title,
+      root: draft(phone, root),
+   });
+}
+
+/// Draws `root` in place of JS page `page`'s tree.
+pub fn update_js(page: u32, root: &PageNode) {
+   if let Some(phone) = js_phone(page) {
+      queue(Job::ReplaceTree {
+         id:   phone,
+         root: draft(phone, root),
+      });
+   }
+}
+
+/// Closes JS page `page`.
+pub fn close_js(page: u32) {
+   if let Some(phone) = js_phone(page) {
+      pages().remove(&phone);
+      queue(Job::ClosePage(phone));
    }
 }
 
@@ -292,6 +354,43 @@ pub fn draft(page: u32, node: &PageNode) -> Draft {
          image
       },
       PageKind::Toggle { label: text, on } => toggle(page, node.key, text, *on),
+      PageKind::Group { title, description } => {
+         group(page, node, title.as_deref(), description.as_deref())
+      },
+      PageKind::TableRow {
+         label: text,
+         sub_label,
+         icon,
+         trailing,
+         danger,
+         disabled,
+      } => {
+         table_row(page, node.key, &RowSpec {
+            label:     text,
+            sub_label: sub_label.as_deref(),
+            icon:      icon.as_ref(),
+            trailing,
+            danger:    *danger,
+            disabled:  *disabled,
+         })
+      },
+      PageKind::DesignButton {
+         text,
+         icon,
+         variant,
+         size,
+         disabled,
+         grow,
+      } => {
+         design_button(page, node.key, &ButtonSpec {
+            text,
+            icon: icon.as_ref(),
+            variant: *variant,
+            size: *size,
+            disabled: *disabled,
+            grow: *grow,
+         })
+      },
       PageKind::Divider => {
          view(
             ViewKind::View,
@@ -497,4 +596,262 @@ fn input(page: u32, key: u32, text: &str, placeholder: &str, multiline: bool) ->
       input.press = Some(Handler::TreeInput { page, key });
    }
    root
+}
+
+// ---------------------------------------------------------------------------
+// `design`: Discord's table groups, rows and buttons, from the captured
+// settings layouts.
+
+const RADII: [Prop; 5] = [
+   Prop::RADIUS,
+   Prop::RADIUS_TOP_LEFT,
+   Prop::RADIUS_TOP_RIGHT,
+   Prop::RADIUS_BOTTOM_LEFT,
+   Prop::RADIUS_BOTTOM_RIGHT,
+];
+const ICON_CHECK: &str = "res://ic_mana_checkmark_large";
+
+/// A row the group rounds, so it keeps no corners of its own.
+fn square(draft: &mut Draft) {
+   draft.props.retain(|(key, _)| !RADII.contains(key));
+}
+
+/// Discord's settings group: `title` over the children as rows with dividers
+/// between, and `description` under them.
+fn group(page: u32, node: &PageNode, title: Option<&str>, description: Option<&str>) -> Draft {
+   let layouts = templates();
+   let mut section = Draft::from_node(&layouts.section);
+   if let Some(title) = title.filter(|title| !title.is_empty()) {
+      let mut header = Draft::from_node(&layouts.header);
+      header.set(Prop::TEXT, Some(str(title)));
+      section.kids.push(header);
+   }
+   if !node.children.is_empty() {
+      let mut group = Draft::from_node(&layouts.group);
+      group.kids = node
+         .children
+         .iter()
+         .enumerate()
+         .flat_map(|(index, child)| {
+            let divider = (index > 0).then(|| Draft::from_node(&layouts.divider));
+            divider.into_iter().chain([draft(page, child)])
+         })
+         .collect();
+      section.kids.push(group);
+   }
+   if let Some(description) = description.filter(|text| !text.is_empty()) {
+      let mut note = label(description, 12.0, 500, MUTED);
+      note.set(Prop::PADDING, Some(Value::Rect([16.0, 8.0, 16.0, 0.0])));
+      section.kids.push(note);
+   }
+   section
+}
+
+struct RowSpec<'a> {
+   label:     &'a str,
+   sub_label: Option<&'a str>,
+   icon:      Option<&'a IconSpec>,
+   trailing:  &'a Trailing,
+   danger:    bool,
+   disabled:  bool,
+}
+
+/// One of Discord's table rows. A row with a second line or a switch starts
+/// from the switch row's layout, `root > row > [icon, column > [title,
+/// subtitle], switch]`; any other from the button row's, `root > row > [icon,
+/// label, chevron]`.
+fn table_row(page: u32, key: u32, row: &RowSpec<'_>) -> Draft {
+   let layouts = templates();
+   let switch = match row.trailing {
+      Trailing::Switch(on) => Some(*on),
+      _ => None,
+   };
+   let two_lines = row.sub_label.is_some() || switch.is_some();
+   let mut root = Draft::from_node(if two_lines {
+      &layouts.switch_row
+   } else {
+      &layouts.button_row
+   });
+   square(&mut root);
+   root.set(Prop::ACCESSIBILITY_ID, None);
+   root.set(Prop::ACCESSIBILITY_LABEL, Some(str(row.label)));
+   let color = row.danger.then_some(DANGER);
+   // The chevron's holder from the button row, for a two-line row's end.
+   let chevron = || {
+      layouts
+         .button_row
+         .kids
+         .first()
+         .and_then(|inner| inner.kids.get(2))
+         .map(Draft::from_node)
+   };
+   let toggle = match row.trailing {
+      Trailing::Switch(on) | Trailing::Checkbox(on) => Some(!on),
+      Trailing::Radio(_) => Some(true),
+      Trailing::None | Trailing::Arrow | Trailing::Value(_) => None,
+   };
+   if let Some(inner) = root.kids.first_mut() {
+      if two_lines {
+         if let Some(column) = inner.kids.get_mut(1) {
+            if let Some(title) = column.kids.get_mut(0) {
+               title.set(Prop::TEXT, Some(str(row.label)));
+               if let Some(color) = color {
+                  title.set(Prop::COLOR, Some(Value::I64(color)));
+               }
+            }
+            match row.sub_label {
+               Some(sub_label) => {
+                  if let Some(subtitle) = column.kids.get_mut(1) {
+                     subtitle.set(Prop::TEXT, Some(str(sub_label)));
+                  }
+               },
+               None => column.kids.truncate(1),
+            }
+         }
+         match switch {
+            Some(on) => {
+               if let Some(track) = inner.kids.get_mut(2).and_then(|wrap| wrap.kids.get_mut(0)) {
+                  // The template is the switch turned on.
+                  if !on {
+                     track.props = layouts.track_off.clone();
+                     if let Some(knob) = track.kids.get_mut(0) {
+                        knob.props = layouts.knob_off.clone();
+                     }
+                  }
+                  if !row.disabled {
+                     track.press = Some(Handler::Tree { page, key, toggle });
+                  }
+               }
+               root.set(Prop::ACCESSIBILITY_CHECKED, Some(Value::Bool(on)));
+            },
+            None => {
+               inner.kids.truncate(2);
+               inner.kids.extend(trailing_end(row.trailing, chevron));
+            },
+         }
+      } else {
+         if let Some(title) = inner.kids.get_mut(1) {
+            title.set(Prop::TEXT, Some(str(row.label)));
+            if let Some(color) = color {
+               title.set(Prop::COLOR, Some(Value::I64(color)));
+            }
+         }
+         inner.kids.truncate(2);
+         inner.kids.extend(trailing_end(row.trailing, chevron));
+      }
+      match uri(row.icon) {
+         Some(uri) => {
+            if let Some(icon) = inner.kids.get_mut(0) {
+               icon.set(Prop::URI, Some(str(&uri)));
+               if let Some(color) = color {
+                  icon.set(Prop::TINT, Some(Value::I64(color)));
+               }
+            }
+         },
+         None if !inner.kids.is_empty() => {
+            inner.kids.remove(0);
+         },
+         None => {},
+      }
+   }
+   if let Trailing::Checkbox(on) | Trailing::Radio(on) = row.trailing {
+      root.set(Prop::ACCESSIBILITY_CHECKED, Some(Value::Bool(*on)));
+   }
+   if row.disabled {
+      root.set(Prop::ON, None);
+      root.set(Prop::ROLE, None);
+      root.set(prop!("opacity"), Some(Value::F64(0.5)));
+      return root;
+   }
+   root.set(Prop::ROLE, Some(str("button")));
+   root.set(Prop::ON, Some(Value::Arr(vec![str("press")])));
+   root.press = Some(Handler::Tree { page, key, toggle });
+   root
+}
+
+/// What goes at the end of a row without a switch: the chevron, a check for
+/// a checked box or radio, or a value's text.
+fn trailing_end(trailing: &Trailing, chevron: impl Fn() -> Option<Draft>) -> Option<Draft> {
+   match trailing {
+      Trailing::Arrow => chevron(),
+      Trailing::Checkbox(true) | Trailing::Radio(true) => {
+         let mut holder = chevron()?;
+         if let Some(image) = holder.kids.first_mut() {
+            image.set(Prop::URI, Some(str(ICON_CHECK)));
+            image.set(Prop::TINT, Some(Value::I64(ACCENT)));
+         }
+         Some(holder)
+      },
+      Trailing::Value(text) => Some(caption(text, 14.0, 500, MUTED)),
+      Trailing::None | Trailing::Switch(_) | Trailing::Checkbox(false) | Trailing::Radio(false) => {
+         None
+      },
+   }
+}
+
+struct ButtonSpec<'a> {
+   text:     &'a str,
+   icon:     Option<&'a IconSpec>,
+   variant:  ButtonVariant,
+   size:     ButtonSize,
+   disabled: bool,
+   grow:     bool,
+}
+
+/// Discord's button in its variant's colors and its size's height, radius
+/// and type.
+fn design_button(page: u32, key: u32, spec: &ButtonSpec<'_>) -> Draft {
+   let (fill, pressed, color) = match spec.variant {
+      ButtonVariant::Primary => (ACCENT, 0xFF47_52C4, TEXT),
+      ButtonVariant::Secondary => (FILL, 0xFF6D_6F78, TEXT),
+      ButtonVariant::Tertiary => (0, LINE, TEXT),
+      ButtonVariant::Destructive => (DANGER, 0xFFA1_2829, TEXT),
+   };
+   let (height, radius, font, icon_size, padding) = match spec.size {
+      ButtonSize::Small => (32.0, 8.0, 14.0, 16.0, 12.0),
+      ButtonSize::Medium => (40.0, 10.0, 15.0, 18.0, 16.0),
+      ButtonSize::Large => (48.0, 12.0, 16.0, 20.0, 20.0),
+   };
+   let mut kids = Vec::new();
+   if let Some(uri) = uri(spec.icon) {
+      let mut image = view(
+         ViewKind::Image,
+         vec![
+            (prop!("uri"), str(&uri)),
+            (prop!("width"), Value::F64(icon_size)),
+            (prop!("height"), Value::F64(icon_size)),
+         ],
+         Vec::new(),
+      );
+      image.set(Prop::TINT, Some(Value::I64(color)));
+      kids.push(image);
+   }
+   if !spec.text.is_empty() {
+      kids.push(caption(spec.text, font, 600, color));
+   }
+   let mut props = vec![
+      (prop!("direction"), str("row")),
+      (prop!("align"), str("center")),
+      (prop!("justify"), str("center")),
+      (prop!("gap"), Value::F64(8.0)),
+      (Prop::HEIGHT, Value::F64(height)),
+      (prop!("radius"), Value::F64(radius)),
+      (Prop::PADDING, Value::Rect([padding, 0.0, padding, 0.0])),
+      (prop!("activeBackground"), Value::I64(pressed)),
+   ];
+   if spec.grow {
+      props.push((prop!("width"), str("fill")));
+   }
+   if fill != 0 {
+      props.push((prop!("background"), Value::I64(fill)));
+   }
+   if spec.disabled {
+      props.push((prop!("opacity"), Value::F64(0.5)));
+      return view(ViewKind::View, props, kids);
+   }
+   pressable(view(ViewKind::View, props, kids), spec.text, Handler::Tree {
+      page,
+      key,
+      toggle: None,
+   })
 }

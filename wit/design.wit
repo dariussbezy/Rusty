@@ -1,0 +1,65 @@
+package sunbird:plugin@0.1.0;
+
+/// Discord's own components for pages and profile tabs: the table groups and rows of Discord's
+/// settings, and its buttons. They are `ui` nodes like any other, so they go in the same trees:
+/// a group's children are drawn as its rows, with Discord's dividers between them. A row's tag
+/// gets `press`, or `toggled` for a switch, checkbox or radio; a button's gets `press`. A host
+/// without a component draws its closest `ui` match, so a page reads the same everywhere.
+interface design {
+   use types.{icon};
+   use ui.{node, ui-error};
+
+   /// What a row shows at its end.
+   variant trailing {
+      none,
+      /// A chevron, for a row that opens something.
+      arrow,
+      /// Text, like the current choice of a setting.
+      value(string),
+      switch(bool),
+      checkbox(bool),
+      radio(bool),
+   }
+
+   record table-row {
+      label: string,
+      /// A second, smaller line under the label.
+      sub-label: option<string>,
+      icon: option<icon>,
+      trailing: trailing,
+      /// Draws the label in Discord's danger red, for rows that delete or remove.
+      danger: bool,
+      disabled: bool,
+   }
+
+   enum button-variant {
+      /// Blurple, for the page's main action.
+      primary,
+      secondary,
+      /// Without a fill, for actions next to a primary one.
+      tertiary,
+      /// Red, for actions that delete or remove.
+      destructive,
+   }
+
+   enum button-size { sm, md, lg }
+
+   record button {
+      text: string,
+      icon: option<icon>,
+      variant: button-variant,
+      size: button-size,
+      disabled: bool,
+      /// Spreads across its row, like a page's main action.
+      grow: bool,
+   }
+
+   /// Rows under `title`, with `description` under them, like Discord's settings groups.
+   group: func(tag: u32, title: option<string>, description: option<string>) -> result<node, ui-error>;
+   row: func(tag: u32, row: table-row) -> result<node, ui-error>;
+   button: func(tag: u32, button: button) -> result<node, ui-error>;
+   /// Change a node `group`, `row` or `button` made, redrawing it; any other is `wrong-kind`.
+   set-group: func(node: borrow<node>, title: option<string>, description: option<string>) -> result<_, ui-error>;
+   set-row: func(node: borrow<node>, row: table-row) -> result<_, ui-error>;
+   set-button: func(node: borrow<node>, button: button) -> result<_, ui-error>;
+}

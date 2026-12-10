@@ -772,6 +772,7 @@ enum ControlJson<'a> {
    Notice {
       danger: bool,
    },
+   Heading,
 }
 
 #[derive(Serialize)]
@@ -822,6 +823,7 @@ impl<'a> From<&'a Setting> for SettingJson<'a> {
          Control::Number(value) => ControlJson::Number { value: *value },
          Control::Button => ControlJson::Button,
          Control::Notice { danger } => ControlJson::Notice { danger: *danger },
+         Control::Heading => ControlJson::Heading,
       };
       Self {
          key: &setting.key,

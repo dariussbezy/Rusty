@@ -3609,6 +3609,73 @@ impl Tree<'_> {
          },
          PageKind::Icon(IconSpec::Url(url)) => image_div(url, 20, 20),
          PageKind::Image { url, width, height } => image_div(url, *width, *height),
+         // Desktop has no table groups: a heading over the rows, and the
+         // description under them.
+         PageKind::Group { title, description } => {
+            let mut column = gpui::v_stack(8.0)?;
+            gpui::style_div(&mut column, |s| {
+               s.length(s.at.size[0], W_FULL);
+            });
+            if let Some(heading) = title.as_deref().and_then(|title| {
+               self.text(node, title, TextStyle::Heading, None)
+            }) {
+               column = gpui::push_div(column, heading);
+            }
+            column = self.children(column, node);
+            if let Some(note) = description.as_deref().and_then(|text| {
+               self.text(node, text, TextStyle::Muted, None)
+            }) {
+               column = gpui::push_div(column, note);
+            }
+            Some(column)
+         },
+         PageKind::TableRow {
+            label,
+            trailing: phoenix_runtime::Trailing::Switch(on),
+            ..
+         } => {
+            let on_event = Arc::clone(self.on_event);
+            let key = node.key;
+            let action = register_modal_action(ModalAction::Switch(Arc::new(move |on| {
+               on_event(PageEvent::Toggled(key, on));
+            })));
+            gpui::build_raw_switch(
+               &self.id(node),
+               label,
+               None,
+               *on,
+               &raw const MODAL_SWITCH_VTBL,
+               action,
+            )
+         },
+         PageKind::TableRow {
+            label,
+            trailing,
+            danger,
+            disabled,
+            ..
+         } => {
+            let style = if *danger { ButtonStyle::Danger } else { ButtonStyle::Secondary };
+            let active = matches!(
+               trailing,
+               phoenix_runtime::Trailing::Checkbox(true) | phoenix_runtime::Trailing::Radio(true)
+            );
+            self.button(node, label, style, active, *disabled)
+         },
+         PageKind::DesignButton {
+            text,
+            variant,
+            disabled,
+            ..
+         } => {
+            let style = match variant {
+               phoenix_runtime::ButtonVariant::Primary => ButtonStyle::Primary,
+               phoenix_runtime::ButtonVariant::Secondary => ButtonStyle::Secondary,
+               phoenix_runtime::ButtonVariant::Tertiary => ButtonStyle::Ghost,
+               phoenix_runtime::ButtonVariant::Destructive => ButtonStyle::Danger,
+            };
+            self.button(node, text, style, false, *disabled)
+         },
       }
    }
 

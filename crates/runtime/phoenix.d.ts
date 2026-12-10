@@ -996,7 +996,11 @@ declare namespace Phoenix {
     | (SpecBase & { type: "button"; onPress(): void })
     /// Read-only text in the plugin's settings. A danger notice is visually emphasized on desktop
     /// and mobile.
-    | (SpecBase & { type: "notice"; variant?: "danger" });
+    | (SpecBase & { type: "notice"; variant?: "danger" })
+    /// Starts a titled group of the settings after it, until the next heading, like the groups of
+    /// Discord's own settings. `description` shows under the group's rows. Phones only; desktop
+    /// shows it as a notice.
+    | (SpecBase & { type: "heading" });
 
   /// The value a setting reads as. Buttons and notices have none.
   type SettingValue<S> = S extends { type: "switch" }
@@ -1012,7 +1016,7 @@ declare namespace Phoenix {
         : never;
 
   type SettingValues<S> = {
-    readonly [K in keyof S as S[K] extends { type: "button" | "select" | "notice" } ? never : K]: SettingValue<S[K]>;
+    readonly [K in keyof S as S[K] extends { type: "button" | "select" | "notice" | "heading" } ? never : K]: SettingValue<S[K]>;
   } & {
     -readonly [K in keyof S as S[K] extends { type: "select" } ? K : never]: SettingValue<S[K]>;
   };
@@ -1596,6 +1600,56 @@ declare namespace Phoenix {
     close(): void;
   }
 
+  /// A page built from components, for `openPage({ root })`. Phones draw `group`, `tableRow` and
+  /// `button` with Discord's own settings groups, rows and buttons, so a plugin's page looks like
+  /// Discord's settings (and Valenced's `TableRowGroup`, `TableRow`, `TableSwitchRow` and `Button`).
+  type UiNode =
+    | { type: "column"; gap?: UiSpace; align?: UiAlign; children?: UiNode[] }
+    | { type: "row"; gap?: UiSpace; align?: UiAlign; wrap?: boolean; children?: UiNode[] }
+    | { type: "scroll"; maxHeight?: number; columns?: number; children?: UiNode[] }
+    | { type: "text"; text: string; style?: "body" | "muted" | "heading" | "label" | "code"; highlight?: boolean; color?: number }
+    /// Discord's settings group: `title` over its children, drawn as rows with dividers between,
+    /// and `description` under them.
+    | { type: "group"; title?: string; description?: string; children?: UiNode[] }
+    /// One of Discord's table rows. A switch, checkbox or radio calls `onChange` with its new
+    /// state (a radio always with `true`); any other row calls `onPress`.
+    | {
+        type: "tableRow";
+        label: string;
+        subLabel?: string;
+        icon?: Icon;
+        trailing?: "arrow" | { value: string } | { switch: boolean } | { checkbox: boolean } | { radio: boolean };
+        danger?: boolean;
+        disabled?: boolean;
+        onPress?(): void;
+        onChange?(value: boolean): void;
+      }
+    /// Discord's button. `grow` spreads it across its row, like a page's main action.
+    | {
+        type: "button";
+        text: string;
+        icon?: Icon;
+        variant?: "primary" | "secondary" | "tertiary" | "destructive";
+        size?: "sm" | "md" | "lg";
+        disabled?: boolean;
+        grow?: boolean;
+        onPress?(): void;
+      }
+    /// A text box. The phone keeps what is typed; `value` sets it when the box is first drawn.
+    | { type: "input"; value?: string; placeholder?: string; search?: boolean; multiline?: boolean; onChange?(text: string): void }
+    | { type: "image"; url: string; width?: number; height?: number }
+    | { type: "icon"; icon: Icon }
+    | { type: "divider" };
+
+  type UiSpace = "none" | "xs" | "sm" | "md" | "lg" | "xl";
+  type UiAlign = "start" | "center" | "end" | "stretch";
+
+  interface TreePageHandle extends PageHandle {
+    /// Draws `root` in place of the page's components. Views that keep their kind and place stay,
+    /// so a text box keeps its focus and text.
+    update(root: UiNode): void;
+  }
+
   interface NotifyOptions {
     title: string;
     body?: string;
@@ -1752,6 +1806,9 @@ declare namespace Phoenix {
     /// Pushes a full-screen native Phoenix page onto the active navigator with a header,
     /// working Back button/gesture, scrollable syntax-highlighted code sections, and action buttons.
     openPage(options: { title: string; sections: PageSection[] }): PageHandle;
+    /// A page built from components, Discord's settings groups, rows and buttons among them, that
+    /// `update` redraws in place. Phones only; desktop takes `sections`.
+    openPage(options: { title: string; root: UiNode }): TreePageHandle;
     /// Hides every Phoenix view matching `accessibilityId` (e.g. `"composer.gift"` or
     /// `"Record Voice Message"`) by omitting it from its parent's child list. Call the returned
     /// function to restore it. Desktop only knows `"composer.gift"`, `"dm.call"` (which there

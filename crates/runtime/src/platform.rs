@@ -411,6 +411,56 @@ pub enum PageKind {
       on:    bool,
    },
    Divider,
+   /// Discord's settings group: its children drawn as table rows under
+   /// `title`, with `description` under them.
+   Group {
+      title:       Option<String>,
+      description: Option<String>,
+   },
+   /// One of Discord's table rows.
+   TableRow {
+      label:     String,
+      sub_label: Option<String>,
+      icon:      Option<IconSpec>,
+      trailing:  Trailing,
+      danger:    bool,
+      disabled:  bool,
+   },
+   /// Discord's button.
+   DesignButton {
+      text:     String,
+      icon:     Option<IconSpec>,
+      variant:  ButtonVariant,
+      size:     ButtonSize,
+      disabled: bool,
+      grow:     bool,
+   },
+}
+
+/// What a table row shows at its end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Trailing {
+   None,
+   Arrow,
+   Value(String),
+   Switch(bool),
+   Checkbox(bool),
+   Radio(bool),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonVariant {
+   Primary,
+   Secondary,
+   Tertiary,
+   Destructive,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonSize {
+   Small,
+   Medium,
+   Large,
 }
 
 /// What the user did on a wasm plugin's page.
