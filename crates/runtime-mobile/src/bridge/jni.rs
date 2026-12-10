@@ -710,19 +710,6 @@ unsafe fn bind_natives(env: *mut JNIEnv, guest_host: jobject) {
    log::info!("bridge: nativeDispatch re-bound");
 }
 
-/// Loads `class` through Phoenix's class loader, as a local reference.
-///
-/// # Safety
-///
-/// `env` is the current thread's `JNIEnv`.
-pub unsafe fn app_class(env: *mut JNIEnv, class: Class) -> Option<jclass> {
-   let anchor = guest_host();
-   // SAFETY: `anchor` is the live `GuestHost` global reference, when set.
-   (!anchor.is_null())
-      .then(|| unsafe { load_class(env, anchor, class) })
-      .flatten()
-}
-
 /// Loads `class` through the class loader of `anchor`'s class.
 ///
 /// # Safety
