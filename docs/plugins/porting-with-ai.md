@@ -24,7 +24,9 @@ Write the list down. It's the port's acceptance checklist.
 | --- | --- |
 | `plugin({ start({ cleanup }) {...} })` | The top level of `src/index.ts`; cleanup in `phoenix.onUnload`, or nothing for hooks Rusty drops itself. |
 | `manifest.json` (`id`, `name`, `author`, `version`, `dependencies`) | `manifest.ts` (`description`, `version`, `author`, `permissions`, `platform`). Keep the `author` string: both use the contributor format. |
-| `jsonStorage` + `SettingsComponent` with `TableSwitchRow`, `TableRadioGroup`, `TextInput` | `phoenix.settings.define` with `switch`, `select`, `text`, `number`, `button`, `notice`. |
+| `jsonStorage` + `SettingsComponent` with `TableRowGroup`, `TableSwitchRow`, `TableRadioGroup`, `TextInput` | `phoenix.settings.define` with `heading` (one per `TableRowGroup`), `switch`, `select`, `text`, `number`, `button`, `notice`. |
+| A screen of its own built from `Design` (`TableRowGroup`, `TableRow`, `TableSwitchRow`, `TableCheckboxRow`, `Button`) | `phoenix.ui.openPage({ root })` with `group`, `tableRow` and `button` nodes, redrawn with `update`. See [Pages](pages.md). |
+| `ActionSheet` / `AlertModal` | `phoenix.ui.choose`: without `message` a sheet of options like Discord's, with it a dialog with up to three buttons. |
 | `jsonStorage` used as plain storage | `phoenix.storage` |
 | `onFluxEventDispatched('MESSAGE_CREATE', fn)` | `phoenix.on(phoenix.gateway.messageCreate, fn)` (needs `gateway`). |
 | A `before` patch that changes or drops a Flux payload | `phoenix.hook(phoenix.gateway.<event>, { ... })` (needs `gateway`). |

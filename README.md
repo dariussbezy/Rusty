@@ -35,7 +35,8 @@ Start with the [plugin docs](docs/plugins/README.md):
 
 - [Getting started](docs/plugins/getting-started.md): a first plugin, from file to installed.
 - [API overview](docs/plugins/api-overview.md): what `phoenix` offers, by task.
-- [Settings](docs/plugins/settings.md): settings pages with Discord's own rows.
+- [Settings](docs/plugins/settings.md): settings pages in titled groups, with Discord's own rows.
+- [Pages](docs/plugins/pages.md): pages of a plugin's own, built from Discord's groups, rows and buttons.
 - [Repositories](docs/plugins/repositories.md): publishing a repository Rusty and Valenced users can add.
 - [Themes](docs/plugins/themes.md): theme plugins with color themes and icon packs.
 - [Safety](docs/plugins/safety.md): what the scanner flags.

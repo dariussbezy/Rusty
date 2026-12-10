@@ -1237,6 +1237,7 @@ name = "phoenix-runtime-mobile"
 version = "0.7.2"
 dependencies = [
  "base64",
+ "flate2",
  "flub",
  "jni-sys",
  "libc",

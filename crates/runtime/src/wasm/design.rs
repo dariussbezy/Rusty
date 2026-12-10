@@ -60,7 +60,7 @@ fn table_row(row: design::TableRow) -> PageKind {
    }
 }
 
-fn button(button: design::Button) -> PageKind {
+fn button(button: design::ButtonSpec) -> PageKind {
    PageKind::DesignButton {
       text:     button.text,
       icon:     button.icon.map(IconSpec::from),
@@ -136,7 +136,7 @@ impl design::Host for Guest {
       self.design_node(tag, table_row(row))
    }
 
-   fn button(&mut self, tag: u32, spec: design::Button) -> Result<Resource<Node>, ui::UiError> {
+   fn button(&mut self, tag: u32, spec: design::ButtonSpec) -> Result<Resource<Node>, ui::UiError> {
       self.icon_allowed(spec.icon.as_ref())?;
       self.design_node(tag, button(spec))
    }
@@ -155,7 +155,7 @@ impl design::Host for Guest {
       self.set_design(&node, table_row(row))
    }
 
-   fn set_button(&mut self, node: Resource<Node>, spec: design::Button) -> Result<(), ui::UiError> {
+   fn set_button(&mut self, node: Resource<Node>, spec: design::ButtonSpec) -> Result<(), ui::UiError> {
       self.icon_allowed(spec.icon.as_ref())?;
       self.set_design(&node, button(spec))
    }

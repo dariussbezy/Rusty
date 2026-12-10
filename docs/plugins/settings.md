@@ -28,6 +28,32 @@ const settings = phoenix.settings.define({
 
 Component plugins declare settings in the macro's `settings` field and receive changes through `settings-handler`.
 
+### Groups
+
+Discord's settings come in titled groups, and so can a plugin's. A `heading` starts a group of the settings after it, until the next heading; its `description` shows under the group:
+
+```ts
+const settings = phoenix.settings.define({
+  general: { type: "heading", title: "General" },
+  enabled: { type: "switch", title: "Log deleted messages", default: true },
+  edits: { type: "switch", title: "Log edits", default: true },
+  appearance: {
+    type: "heading",
+    title: "Appearance",
+    description: "How logged messages look in chat.",
+  },
+  ghost: { type: "switch", title: "Fade deleted messages", default: true },
+});
+```
+
+A heading has no value, so `settings.general` doesn't exist. Text fields, choices and notices stay groups of their own, in the order the plugin lists them.
+
+In a component plugin, `#[setting(group = "Appearance", note = "How logged messages look in chat.")]` on a field starts a group with that field, and `settings.define-groups` takes the groups directly.
+
+### Pages
+
+A plugin that needs more than settings (a list, a history, a manager) opens a page of its own with Discord's components. See [Pages](pages.md).
+
 ## Storage
 
 `phoenix.storage` keeps JSON values per plugin, saved on every change. Handle values a previous version wrote: check fields before using them, and fall back to defaults.

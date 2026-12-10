@@ -44,7 +44,7 @@ interface design {
 
    enum button-size { sm, md, lg }
 
-   record button {
+   record button-spec {
       text: string,
       icon: option<icon>,
       %variant: button-variant,
@@ -57,9 +57,9 @@ interface design {
    /// Rows under `title`, with `description` under them, like Discord's settings groups.
    group: func(tag: u32, title: option<string>, description: option<string>) -> result<node, ui-error>;
    row: func(tag: u32, row: table-row) -> result<node, ui-error>;
-   button: func(tag: u32, button: button) -> result<node, ui-error>;
+   button: func(tag: u32, button: button-spec) -> result<node, ui-error>;
    /// Change a node `group`, `row` or `button` made, redrawing it; any other is `wrong-kind`.
    set-group: func(node: borrow<node>, title: option<string>, description: option<string>) -> result<_, ui-error>;
    set-row: func(node: borrow<node>, row: table-row) -> result<_, ui-error>;
-   set-button: func(node: borrow<node>, button: button) -> result<_, ui-error>;
+   set-button: func(node: borrow<node>, button: button-spec) -> result<_, ui-error>;
 }
