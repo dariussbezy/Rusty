@@ -517,7 +517,7 @@ pub fn setting_of(spec: &settings::Spec, chosen: Option<&Chosen>) -> Setting {
 
 /// The settings page: each spec as the user has it, with the group headings
 /// among them.
-pub fn settings_page(
+pub(crate) fn settings_page(
    specs: &[settings::Spec],
    headings: &[super::Heading],
    chosen: &BTreeMap<String, Chosen>,

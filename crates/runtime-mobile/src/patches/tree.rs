@@ -685,6 +685,10 @@ fn table_row(page: u32, key: u32, row: &RowSpec<'_>) -> Draft {
          .and_then(|inner| inner.kids.get(2))
          .map(Draft::from_node)
    };
+   let mut checked = match row.trailing {
+      Trailing::Checkbox(on) | Trailing::Radio(on) => Some(*on),
+      _ => None,
+   };
    let toggle = match row.trailing {
       Trailing::Switch(on) | Trailing::Checkbox(on) => Some(!on),
       Trailing::Radio(_) => Some(true),
@@ -722,7 +726,7 @@ fn table_row(page: u32, key: u32, row: &RowSpec<'_>) -> Draft {
                      track.press = Some(Handler::Tree { page, key, toggle });
                   }
                }
-               root.set(Prop::ACCESSIBILITY_CHECKED, Some(Value::Bool(on)));
+               checked = Some(on);
             },
             None => {
                inner.kids.truncate(2);
@@ -754,8 +758,8 @@ fn table_row(page: u32, key: u32, row: &RowSpec<'_>) -> Draft {
          None => {},
       }
    }
-   if let Trailing::Checkbox(on) | Trailing::Radio(on) = row.trailing {
-      root.set(Prop::ACCESSIBILITY_CHECKED, Some(Value::Bool(*on)));
+   if let Some(on) = checked {
+      root.set(Prop::ACCESSIBILITY_CHECKED, Some(Value::Bool(on)));
    }
    if row.disabled {
       root.set(Prop::ON, None);
