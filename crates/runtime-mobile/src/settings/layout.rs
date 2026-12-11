@@ -290,6 +290,12 @@ fn button(
    pressable(tree, label_text, press)
 }
 
+/// A full-width button at Discord's large size, 48 high.
+fn large(mut tree: Tree) -> Tree {
+   tree.set(prop!("minHeight"), Some(Value::F64(48.0)));
+   tree
+}
+
 /// Gives a button Discord's press program (captured from an alert's
 /// button): its fill springs darker while held, instead of the host's
 /// generic highlight.
@@ -2107,6 +2113,8 @@ pub fn header_gear() -> Tree {
 const ICON_DISCORD: &str = "res://discord_logo";
 const ICON_PALETTE: &str = "res://ic_mana_paint_palette";
 const ICON_CHEVRON: &str = "res://ic_mana_chevron_small_right";
+const ICON_DENY: &str = "res://ic_mana_deny";
+const ICON_HAND_DENY: &str = "res://ic_mana_hand_request_deny";
 
 fn dot(color: u32) -> Tree {
    node(
@@ -2129,25 +2137,29 @@ fn dots(colors: [u32; 5]) -> Tree {
 
 /// One of the Themes page's four cards.
 fn theme_card(icon_uri: &str, part: &str, name: &str, preview: Option<Tree>, press: Press) -> Tree {
-   let mut kids = vec![
+   // Valenced's card: the icon and a chevron, then what it is over its name
+   // and a preview, spread over at least 128.
+   let kids = vec![
       row(0.0, vec![
          icon(icon_uri, 32.0, Color::Text.argb()),
          grow(spacer(0.0)),
          icon(ICON_CHEVRON, 20.0, Color::Muted.argb()),
       ]),
-      spacer_block(14.0),
-      label(part, 15.0, 500, Color::Muted.argb()),
-      label(name, 22.0, 700, Color::Text.argb()),
+      column(6.0, vec![
+         column(0.0, vec![
+            label(part, 14.0, 600, Color::Muted.argb()),
+            label(name, 20.0, 700, Color::Text.argb()),
+         ]),
+         // Every card keeps a preview line, so a row's two cards match.
+         preview.unwrap_or_else(|| spacer_block(18.0)),
+      ]),
    ];
-   // Every card keeps a preview line, so a row's two cards match.
-   kids.push(padded(
-      preview.unwrap_or_else(|| spacer_block(18.0)),
-      [0.0, 6.0, 0.0, 0.0],
-   ));
-   let mut card = surface(kids, 16.0, 4.0, 18.0);
+   let mut card = surface(kids, 16.0, 16.0, 16.0);
    card.set(prop!("width"), None);
    card.set(prop!("flex"), Some(Value::F64(1.0)));
    card.set(prop!("minWidth"), Some(Value::F64(0.0)));
+   card.set(prop!("minHeight"), Some(Value::F64(128.0)));
+   card.set(prop!("justify"), Some(Value::Str("space-between".to_owned())));
    pressable(card, part, press)
 }
 
@@ -2227,20 +2239,23 @@ pub fn themes_sections() -> Vec<Tree> {
          card_pair(icons_card, emojis_card),
       ]),
       text_fill(
-         "Themes change Discord's colors, icons and font. Discord asks to reload when a \
-          change needs it to reach every screen.",
-         16.0,
-         400,
+         "Theme plugins provide colors, fonts, icons and emojis. Fonts and emojis apply after \
+          a reload.",
+         14.0,
+         500,
          Color::Muted.argb(),
       ),
-      button("Reset", Some(ICON_RELOAD), Variant::Secondary, true, Press::ResetThemes),
-      section("", vec![table_row(
-         Some(ICON_PLUGIN),
-         "Manage theme plugins",
-         Some("Plugins that add color themes, icon packs and emoji packs"),
-         Some(icon(ICON_CHEVRON, 20.0, Color::Muted.argb())),
-         Some(Press::OpenThemePlugins),
-      )]),
+      // Valenced's two large secondary buttons.
+      column(8.0, vec![
+         large(button(
+            "Manage theme plugins",
+            Some(ICON_PLUGIN),
+            Variant::Secondary,
+            true,
+            Press::OpenThemePlugins,
+         )),
+         large(button("Reset", Some(ICON_DENY), Variant::Secondary, true, Press::ResetThemes)),
+      ]),
    ];
    sections.push(section("", vec![if disabled {
       table_row(
@@ -2252,7 +2267,7 @@ pub fn themes_sections() -> Vec<Tree> {
       )
    } else {
       danger_row(
-         ICON_SHIELD,
+         ICON_HAND_DENY,
          "Disable all theming features",
          Some("You can turn theming back on here later."),
          Press::ToggleTheming,
