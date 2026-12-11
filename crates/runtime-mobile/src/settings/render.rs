@@ -348,7 +348,6 @@ impl Settings {
             | Press::CopyId(_)
             | Press::EnterRecovery
             | Press::CopyCaptures
-            | Press::EmojiPacks
             | Press::OpenAuthor(..),
          ) => Vec::new(),
          Job::Refresh
@@ -363,6 +362,7 @@ impl Settings {
             | Press::RemoveIconPack(_)
             | Press::AddIconPack
             | Press::PickFont(_)
+            | Press::PickEmojiPack(_)
             | Press::ImportFont
             | Press::ResetThemes
             | Press::ToggleTheming
@@ -444,6 +444,7 @@ impl Settings {
          Job::Press(Press::OpenThemeColors) => self.open_fresh(PageKind::ThemeColors),
          Job::Press(Press::OpenThemeIcons) => self.open_fresh(PageKind::ThemeIcons),
          Job::Press(Press::OpenThemeFonts) => self.open_fresh(PageKind::ThemeFonts),
+         Job::Press(Press::OpenThemeEmojis) => self.open_fresh(PageKind::ThemeEmojis),
          Job::Press(Press::OpenThemePlugins) => self.open_fresh(PageKind::ThemePlugins),
          Job::Press(Press::OpenAdvanced) => {
             self.install_status = None;
@@ -533,6 +534,7 @@ impl Settings {
             ("Icons".to_owned(), theme_icons_sections(self.draft(Field::IconPack)))
          },
          PageKind::ThemeFonts => ("Fonts".to_owned(), theme_fonts_sections()),
+         PageKind::ThemeEmojis => ("Emojis".to_owned(), layout::theme_emojis_sections()),
          PageKind::ThemePlugins => {
             ("Theme plugins".to_owned(), layout::theme_plugins_sections(&self.plugins))
          },

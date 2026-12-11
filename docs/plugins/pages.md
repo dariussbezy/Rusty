@@ -67,6 +67,40 @@ const handle = phoenix.ui.openPage({ title: "Keyword Notify", root: page() });
 
 A switch or checkbox row calls `onChange` with its new state, and a radio row calls it with `true`; any other row calls `onPress`. Icons are `res://` drawables (`"res://ic_mana_bell"`) or image links the plugin may load. Pages built from `sections` still work, and are what Desktop Phoenix draws.
 
+## React-style pages
+
+`phoenix.ui.render(title, Component)` draws a page from function components, the way a Valenced plugin builds a screen, with `useState`, `useReducer`, `useRef`, `useEffect`, `useMemo` and `useCallback`. Valenced's Design names are in `phoenix.ui.components` and take Valenced's props, drawn with Discord's components:
+
+```tsx
+/** @jsx phoenix.ui.h */
+/** @jsxFrag phoenix.ui.Fragment */
+const { Stack, TableRowGroup, TableSwitchRow, TableRow, TableRadioGroup, TableRadioRow, Button } =
+  phoenix.ui.components!;
+const { useState } = phoenix.ui;
+
+function Settings() {
+  const [notify, setNotify] = useState(true);
+  const [mode, setMode] = useState("all");
+  return (
+    <Stack spacing={24}>
+      <TableRowGroup title="Notifications" description="Only inside Discord.">
+        <TableSwitchRow label="Notify me" subLabel="On keywords" value={notify} onValueChange={setNotify} />
+        <TableRow label="Keywords" icon="TextIcon" arrow onPress={openKeywords} />
+      </TableRowGroup>
+      <TableRadioGroup title="Mode" value={mode} onChange={setMode}>
+        <TableRadioRow label="All" value="all" />
+        <TableRadioRow label="Mentions" value="mentions" />
+      </TableRadioGroup>
+      <Button text="Clear history" variant="destructive" onPress={clear} />
+    </Stack>
+  );
+}
+
+phoenix.ui.render("Keyword Notify", Settings);
+```
+
+With esbuild, set `jsxFactory` to `phoenix.ui.h` and `jsxFragment` to `phoenix.ui.Fragment` (or use the comments above). Icons are Discord's names (`CopyIcon`) or `res://` drawables. A component can also return `UiNode`s directly. It is the same page as `openPage({ root })`, so it draws only Discord's components listed above: there is no `View` with free styles.
+
 ## Component plugins
 
 The `design` interface makes the same components as `ui` nodes, so they go in the same trees and pages. A group's children are drawn as its rows. Change one with `set-group`, `set-row` or `set-button`, and the page redraws.

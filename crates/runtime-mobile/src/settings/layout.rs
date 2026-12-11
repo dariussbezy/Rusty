@@ -1785,6 +1785,17 @@ fn listing_sheet(listing: Listing) -> Option<Tree> {
          grow(label(&name, 20.0, 600, Color::Text.argb())),
       ]),
       padded(column(4.0, info), [28.0, 0.0, 0.0, 0.0]),
+      // Valenced's small Install under the plugin's info, which asks first.
+      padded(
+         inline(8.0, vec![button(
+            "Install",
+            Some(ICON_DOWNLOAD),
+            Variant::Primary,
+            false,
+            Press::Show(Overlay::ConfirmInstall(listing)),
+         )]),
+         [28.0, 4.0, 0.0, 0.0],
+      ),
    ]);
    // Valenced's version picker: any version the repository still serves.
    let versions = plugin
@@ -1820,13 +1831,6 @@ fn listing_sheet(listing: Listing) -> Option<Tree> {
    }
    let mut kids = vec![
       padded(info_block, [0.0, 8.0, 0.0, 0.0]),
-      button(
-         "Install",
-         Some(ICON_DOWNLOAD),
-         Variant::Primary,
-         true,
-         Press::Confirm(Overlay::ConfirmInstall(listing)),
-      ),
       section("Details", details),
    ];
    if versions.len() > 1 {
@@ -2198,17 +2202,23 @@ pub fn themes_sections() -> Vec<Tree> {
       ])),
       Press::OpenThemeIcons,
    );
+   let emoji_pack = crate::theming::emoji_pack().and_then(|key| {
+      crate::theming::emoji_choices()
+         .into_iter()
+         .find(|choice| choice.key == key)
+         .map(|choice| choice.name)
+   });
    let emojis_card = theme_card(
-      ICON_DISCORD,
+      if emoji_pack.is_some() { ICON_PALETTE } else { ICON_DISCORD },
       "Emojis",
-      "Discord",
+      emoji_pack.as_deref().unwrap_or("Phone"),
       Some(label(
          "\u{1F600} \u{1F44D} \u{2764}\u{FE0F} \u{1F525}",
          15.0,
          500,
          Color::Text.argb(),
       )),
-      Press::EmojiPacks,
+      Press::OpenThemeEmojis,
    );
    let disabled = crate::theming::disabled();
    let mut sections = vec![
@@ -2227,7 +2237,7 @@ pub fn themes_sections() -> Vec<Tree> {
       section("", vec![table_row(
          Some(ICON_PLUGIN),
          "Manage theme plugins",
-         Some("Plugins that add color themes and icon packs"),
+         Some("Plugins that add color themes, icon packs and emoji packs"),
          Some(icon(ICON_CHEVRON, 20.0, Color::Muted.argb())),
          Some(Press::OpenThemePlugins),
       )]),
@@ -2262,7 +2272,7 @@ pub fn theme_plugins_sections(plugins: &[PluginInfo]) -> Vec<Tree> {
       .collect::<Vec<_>>();
    let list = if cards.is_empty() {
       vec![centered_text(
-         "No theme plugins installed. A theme plugin adds color themes and icon packs to           Themes. Tap + to browse plugins.",
+         "No theme plugins installed. A theme plugin adds color themes, icon packs and emoji packs to Themes. Tap + to browse plugins.",
          16.0,
          500,
          Color::Muted.argb(),
@@ -2369,6 +2379,49 @@ pub fn theme_icons_sections(draft: &str) -> Vec<Tree> {
          Color::Muted.argb(),
       ),
    ]
+}
+
+/// Valenced's emoji packs: the phone's emoji, the built-in packs and theme
+/// plugins' packs, each a picture per emoji drawn in place of the text.
+pub fn theme_emojis_sections() -> Vec<Tree> {
+   let current = crate::theming::emoji_pack();
+   let mut rows = vec![table_row(
+      Some(ICON_DISCORD),
+      "Phone",
+      Some("Your phone's own emoji."),
+      Some(radio(current.is_none())),
+      Some(Press::PickEmojiPack(None)),
+   )];
+   let mut plugin_rows = Vec::new();
+   for (index, choice) in crate::theming::emoji_choices().into_iter().enumerate() {
+      let Ok(index) = u16::try_from(index) else {
+         break;
+      };
+      let picked_row = table_row(
+         Some(if choice.plugin { ICON_PLUGIN } else { ICON_PALETTE }),
+         &choice.name,
+         choice.plugin.then_some("From a theme plugin"),
+         Some(radio(current.as_deref() == Some(choice.key.as_str()))),
+         Some(Press::PickEmojiPack(Some(index))),
+      );
+      if choice.plugin {
+         plugin_rows.push(picked_row);
+      } else {
+         rows.push(picked_row);
+      }
+   }
+   let mut sections = vec![section("Emoji packs", rows)];
+   if !plugin_rows.is_empty() {
+      sections.push(section("From theme plugins", plugin_rows));
+   }
+   sections.push(text_fill(
+      "A pack draws its own picture for each emoji in messages, reactions and names. Pictures \
+       load from the internet the first time they show.",
+      14.0,
+      400,
+      Color::Muted.argb(),
+   ));
+   sections
 }
 
 pub fn theme_fonts_sections() -> Vec<Tree> {

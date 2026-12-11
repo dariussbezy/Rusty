@@ -335,7 +335,15 @@ fn press(pressed: Press) {
          crate::theming::set_disabled(!crate::theming::disabled());
          ask_reload(ReloadFor::Theming);
       },
-      Press::EmojiPacks => toast("Emoji packs aren't supported on Phoenix yet"),
+      Press::PickEmojiPack(index) => {
+         let key = index.and_then(|index| {
+            crate::theming::emoji_choices()
+               .into_iter()
+               .nth(usize::from(index))
+               .map(|choice| choice.key)
+         });
+         crate::theming::set_emoji_pack(key);
+      },
       Press::PickFont(face) => pick_font(face),
       Press::ImportFont => import_font(),
       Press::CopyCaptures => {
@@ -388,6 +396,7 @@ fn press(pressed: Press) {
       | Press::OpenThemeIcons
       | Press::OpenThemePlugins
       | Press::OpenThemeFonts
+      | Press::OpenThemeEmojis
       | Press::OpenPlugins
       | Press::OpenConsole
       | Press::OpenPlugin(_)

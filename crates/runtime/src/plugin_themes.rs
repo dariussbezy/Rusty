@@ -61,6 +61,27 @@ pub struct IconPackSpec {
    pub icons: HashMap<String, String>,
 }
 
+/// An emoji pack: an `https://` picture per Unicode emoji, with `{}` in
+/// `url` for the emoji's file name, which `naming` says how to spell.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EmojiPackSpec {
+   pub id:     String,
+   pub name:   String,
+   pub url:    String,
+   /// `twemoji` (`1f44d-1f3fb`, U+FE0F only in joined emoji), `unified`
+   /// (every code point), `noto` (`emoji_u1f44d_1f3fb`) or `openmoji`
+   /// (`1F44D-1F3FB`).
+   #[serde(default = "twemoji")]
+   pub naming: String,
+}
+
+fn twemoji() -> String {
+   "twemoji".to_owned()
+}
+
+const NAMINGS: [&str; 4] = ["twemoji", "unified", "noto", "openmoji"];
+
 /// What `phoenix.themePacks.register` takes.
 #[derive(Debug, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -69,14 +90,17 @@ pub struct Registration {
    pub colors:     Vec<ColorSpec>,
    #[serde(default)]
    pub icon_packs: Vec<IconPackSpec>,
+   #[serde(default)]
+   pub emoji_packs: Vec<EmojiPackSpec>,
 }
 
 /// One plugin's themes.
 #[derive(Clone, Debug)]
 pub struct Provided {
-   pub plugin:     String,
-   pub colors:     Vec<ColorSpec>,
-   pub icon_packs: Vec<IconPackSpec>,
+   pub plugin:      String,
+   pub colors:      Vec<ColorSpec>,
+   pub icon_packs:  Vec<IconPackSpec>,
+   pub emoji_packs: Vec<EmojiPackSpec>,
 }
 
 static REGISTERED: Mutex<Vec<Provided>> = Mutex::new(Vec::new());
@@ -126,6 +150,26 @@ impl Registration {
             return Err(format!("icon pack {}: {name} is not an https:// image", pack.id));
          }
       }
+      for pack in &self.emoji_packs {
+         if !safe_id(&pack.id) {
+            return Err(format!("emoji pack id {:?}: use letters, digits, - and _", pack.id));
+         }
+         if pack.name.trim().is_empty() {
+            return Err(format!("emoji pack {}: give it a name", pack.id));
+         }
+         if !pack.url.starts_with("https://") || !pack.url.contains("{}") {
+            return Err(format!(
+               "emoji pack {}: url is an https:// link with {{}} for the emoji's file name",
+               pack.id
+            ));
+         }
+         if !NAMINGS.contains(&pack.naming.as_str()) {
+            return Err(format!(
+               "emoji pack {}: naming is twemoji, unified, noto or openmoji",
+               pack.id
+            ));
+         }
+      }
       Ok(())
    }
 }
@@ -143,6 +187,7 @@ pub fn register(plugin: &str, json: &str) -> Result<(), String> {
          plugin:     plugin.to_owned(),
          colors:     registration.colors,
          icon_packs: registration.icon_packs,
+         emoji_packs: registration.emoji_packs,
       });
    }
    GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);

@@ -38,6 +38,7 @@
 !crates/*/src/
 !crates/*/src/**/
 !crates/*/src/**/*.rs
+!crates/runtime-mobile/src/js/*.js
 !crates/inject/testdata/
 !crates/inject/testdata/*.bin
 !crates/runtime/phoenix.d.ts

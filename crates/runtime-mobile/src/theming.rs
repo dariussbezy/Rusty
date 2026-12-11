@@ -126,6 +126,82 @@ struct Config {
    /// A theme plugin's icon pack, as `<plugin>/<id>`, in place of `icon_pack`.
    #[serde(default)]
    plugin_pack: Option<String>,
+   /// The emoji pack: a built-in one by id, or a theme plugin's as
+   /// `<plugin>/<id>`. Unset draws the phone's emoji.
+   #[serde(default)]
+   emoji_pack: Option<String>,
+}
+
+/// An emoji pack to pick: its key, its name and where its pictures are.
+pub struct EmojiChoice {
+   pub key:    String,
+   pub name:   String,
+   pub plugin: bool,
+   pub pack:   crate::emoji_packs::Pack,
+}
+
+fn naming(name: &str) -> crate::emoji_packs::Naming {
+   use crate::emoji_packs::Naming;
+   match name {
+      "unified" => Naming::Unified,
+      "noto" => Naming::Noto,
+      "openmoji" => Naming::OpenMoji,
+      _ => Naming::Twemoji,
+   }
+}
+
+/// Every emoji pack: the built-in ones, then the running theme plugins'.
+#[must_use]
+pub fn emoji_choices() -> Vec<EmojiChoice> {
+   let mut choices = crate::emoji_packs::BUILTIN
+      .iter()
+      .map(|builtin| {
+         EmojiChoice {
+            key:    builtin.id.to_owned(),
+            name:   builtin.name.to_owned(),
+            plugin: false,
+            pack:   crate::emoji_packs::Pack {
+               url:    builtin.url.to_owned(),
+               naming: builtin.naming,
+            },
+         }
+      })
+      .collect::<Vec<_>>();
+   for provided in phoenix_runtime::plugin_themes::provided() {
+      for pack in provided.emoji_packs {
+         choices.push(EmojiChoice {
+            key:    plugin_key(&provided.plugin, &pack.id),
+            name:   pack.name,
+            plugin: true,
+            pack:   crate::emoji_packs::Pack {
+               url:    pack.url,
+               naming: naming(&pack.naming),
+            },
+         });
+      }
+   }
+   choices
+}
+
+/// The emoji pack picked, by key.
+#[must_use]
+pub fn emoji_pack() -> Option<String> {
+   with_config(|config| config.emoji_pack.clone())
+}
+
+pub fn set_emoji_pack(key: Option<String>) {
+   with_config(|config| config.emoji_pack = key);
+   changed();
+}
+
+/// The picked emoji pack while it can be drawn: a built-in one, or a
+/// theme plugin's while that plugin runs.
+fn current_emoji_pack() -> Option<crate::emoji_packs::Pack> {
+   let key = emoji_pack()?;
+   emoji_choices()
+      .into_iter()
+      .find(|choice| choice.key == key)
+      .map(|choice| choice.pack)
 }
 
 /// The id a theme plugin's color theme or icon pack is picked by.
@@ -237,7 +313,10 @@ fn changed() {
       let colors = !config.colors.is_empty() && config.colors != "discord";
       ACTIVE.store(
          !config.disabled
-            && (colors || config.icon_pack.is_some() || config.plugin_pack.is_some()),
+            && (colors
+               || config.icon_pack.is_some()
+               || config.plugin_pack.is_some()
+               || config.emoji_pack.is_some()),
          Ordering::Release,
       );
    });
@@ -342,6 +421,7 @@ pub fn reset() {
       config.colors = String::new();
       config.icon_pack = None;
       config.plugin_pack = None;
+      config.emoji_pack = None;
    });
    changed();
 }
@@ -674,7 +754,7 @@ pub fn apply(ops: &mut [Op]) -> bool {
       return false;
    };
    let mut changed = false;
-   for op in ops {
+   for op in ops.iter_mut() {
       let (Op::Create { props, .. } | Op::Update { props, .. }) = op else {
          continue;
       };
@@ -697,6 +777,10 @@ pub fn apply(ops: &mut [Op]) -> bool {
             };
          }
       }
+   }
+   drop(guard);
+   if let Some(pack) = current_emoji_pack() {
+      changed |= crate::emoji_packs::apply(ops, &pack);
    }
    changed
 }

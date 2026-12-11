@@ -337,8 +337,14 @@ pub fn add_page<'js>(ctx: &Ctx<'js>, plugin: &str, ui: &Object<'js>) -> rquickjs
          Ok::<_, rquickjs::Error>(handle)
       })?,
    )?;
+   // phoenix.ui.render, h and the hooks, written in JS over openPage.
+   let install = ctx.eval::<Function<'js>, _>(REACT)?;
+   install.call::<_, ()>((ui.clone(),))?;
    Ok(())
 }
+
+/// The React-like layer over `openPage({ root })`.
+const REACT: &str = include_str!("react.js");
 
 /// Each node's callback on one tree page, by key.
 type Callbacks<'js> = HashMap<u32, Function<'js>>;

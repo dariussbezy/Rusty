@@ -8,6 +8,7 @@ mod bridge;
 mod capture;
 mod theming;
 mod debug;
+mod emoji_packs;
 mod discord;
 #[cfg(all(any(target_os = "android", target_os = "ios"), target_arch = "aarch64"))]
 mod favorite_media;

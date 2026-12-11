@@ -65,3 +65,25 @@ phoenix.themePacks.register({
 `register` throws on an invalid id, an out-of-range value or a link that isn't `https://`, so check the console after loading.
 
 Color themes reach every screen after Discord reloads; Rusty asks for the reload when the user picks one.
+
+## Emoji packs
+
+A theme plugin can add emoji packs to **Themes > Emojis** next to the built-in ones (Twemoji, Apple, Google, Noto, OpenMoji). A pack is a link to a picture per Unicode emoji, with `{}` where the emoji's file name goes:
+
+```ts
+phoenix.themePacks.register({
+  emojiPacks: [
+    {
+      id: "fluent-flat",
+      name: "Fluent Flat",
+      url: "https://example.com/fluent/{}.png",
+      // How file names are spelled: "twemoji" (1f44d-1f3fb, the default), "unified"
+      // (every code point, like emoji-datasource), "noto" (emoji_u1f44d_1f3fb) or
+      // "openmoji" (1F44D-1F3FB).
+      naming: "twemoji",
+    },
+  ],
+});
+```
+
+Rusty draws each emoji in messages, reactions and names as the pack's picture, inline like a custom emoji. A picture that doesn't exist draws nothing, so name every file the way `naming` says.

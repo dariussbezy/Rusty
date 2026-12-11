@@ -1023,7 +1023,7 @@ declare namespace Phoenix {
 
   interface ThemePacks {
     /// Replaces what this plugin registered before. Throws on an invalid id, range or image link.
-    register(packs: { colors?: ColorThemeSpec[]; iconPacks?: IconPackSpec[] }): void;
+    register(packs: { colors?: ColorThemeSpec[]; iconPacks?: IconPackSpec[]; emojiPacks?: EmojiPackSpec[] }): void;
     /// Takes this plugin's themes away until it registers again.
     clear(): void;
   }
@@ -1043,6 +1043,17 @@ declare namespace Phoenix {
     accent?: number;
     /// Accent, darkest, dark, text and link, for the preview dots.
     dots?: [number, number, number, number, number];
+  }
+
+  /// Pictures for Unicode emoji, picked under Themes > Emojis. `url` is an `https://` link with
+  /// `{}` where the emoji's file name goes; `naming` says how file names are spelled: `twemoji`
+  /// (`1f44d-1f3fb`, U+FE0F only in joined emoji, the default), `unified` (every code point, like
+  /// emoji-datasource), `noto` (`emoji_u1f44d_1f3fb`) or `openmoji` (`1F44D-1F3FB`).
+  interface EmojiPackSpec {
+    id: string;
+    name: string;
+    url: string;
+    naming?: "twemoji" | "unified" | "noto" | "openmoji";
   }
 
   interface IconPackSpec {
@@ -1641,6 +1652,9 @@ declare namespace Phoenix {
     | { type: "icon"; icon: Icon }
     | { type: "divider" };
 
+  /// What a component returns for `phoenix.ui.render`: an element, a `UiNode`, text, or a list.
+  type UiElement = { type: unknown; props: Record<string, unknown>; children: unknown[] } | UiNode | string | number | null | undefined | boolean | UiElement[];
+
   type UiSpace = "none" | "xs" | "sm" | "md" | "lg" | "xl";
   type UiAlign = "start" | "center" | "end" | "stretch";
 
@@ -1809,6 +1823,27 @@ declare namespace Phoenix {
     /// A page built from components, Discord's settings groups, rows and buttons among them, that
     /// `update` redraws in place. Phones only; desktop takes `sections`.
     openPage(options: { title: string; root: UiNode }): TreePageHandle;
+    /// Draws `component` as a page, React-style: JSX (`jsxFactory: "phoenix.ui.h"`,
+    /// `jsxFragmentFactory: "phoenix.ui.Fragment"`) or `h(...)` calls with function components and
+    /// the hooks below. A state change builds the page again and redraws it in place. Phones only.
+    render?<P>(title: string, component: (props: P) => UiElement, props?: P): { update(): void; close(): void };
+    /// Makes an element, as JSX does.
+    h?(type: string | ((props: any) => UiElement) | symbol, props: Record<string, unknown> | null, ...children: unknown[]): UiElement;
+    Fragment?: symbol;
+    /// `CopyIcon` or `copy` as Discord's drawable, `res://ic_mana_copy`.
+    icon?(name: string): string;
+    /// Valenced's Design components, drawn with Discord's: `Stack`, `View`, `ScrollView`, `Text`,
+    /// `TableRowGroup`, `TableRow`, `TableSwitchRow`, `TableCheckboxRow`, `TableRadioGroup`,
+    /// `TableRadioRow`, `Button`, `IconButton`, `TextInput`, `SearchInput`, `Divider`, `Image`. They
+    /// take Valenced's props (`label`, `subLabel`, `icon`, `arrow`, `value`, `onValueChange`,
+    /// `variant`, `size`, ...); icons are Discord's names (`CopyIcon`) or `res://` drawables.
+    components?: Record<string, (props: any) => UiElement>;
+    useState?<T>(initial: T | (() => T)): [T, (next: T | ((previous: T) => T)) => void];
+    useReducer?<S, A>(reducer: (state: S, action: A) => S, initial: S): [S, (action: A) => void];
+    useRef?<T>(initial: T): { current: T };
+    useEffect?(effect: () => void | (() => void), deps?: readonly unknown[]): void;
+    useMemo?<T>(make: () => T, deps: readonly unknown[]): T;
+    useCallback?<T extends (...args: any[]) => any>(fn: T, deps: readonly unknown[]): T;
     /// Hides every Phoenix view matching `accessibilityId` (e.g. `"composer.gift"` or
     /// `"Record Voice Message"`) by omitting it from its parent's child list. Call the returned
     /// function to restore it. Desktop only knows `"composer.gift"`, `"dm.call"` (which there

@@ -239,8 +239,10 @@ enum Press {
    ImportFont,
    ResetThemes,
    ToggleTheming,
-   /// Emoji packs, which Phoenix cannot draw yet.
-   EmojiPacks,
+   /// The Emojis page, and an emoji pack on it by its index in
+   /// `theming::emoji_choices`, or the phone's emoji.
+   OpenThemeEmojis,
+   PickEmojiPack(Option<u16>),
    CopyCaptures,
    ClearCaptures,
    Toggle(usize),
@@ -271,6 +273,7 @@ enum PageKind {
    ThemeColors,
    ThemeIcons,
    ThemeFonts,
+   ThemeEmojis,
    /// Valenced's Manage theme plugins: the plugins that add themes, which
    /// the Plugins page leaves out.
    ThemePlugins,
