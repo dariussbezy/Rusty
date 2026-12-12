@@ -29,7 +29,7 @@ ICONS = {
 
 
 def rusty_icons(plist: bytes) -> bytes:
-    """Info.plist with Rusty's icon as the primary one, in the plist's own format."""
+    """Info.plist with Rusty's icon and name as the app's own, in its own format."""
     info = plistlib.loads(plist)
     binary = plist.startswith(b'bplist')
     for key, files in (('CFBundleIcons', ['RustyIcon60x60']),
@@ -40,6 +40,9 @@ def rusty_icons(plist: bytes) -> bytes:
         info[key] = icons
     info.pop('CFBundleIconFile', None)
     info.pop('CFBundleIconFiles', None)
+    # Show the app as Rusty on the home screen, not Discord.
+    info['CFBundleDisplayName'] = 'Rusty'
+    info['CFBundleName'] = 'Rusty'
     return plistlib.dumps(info, fmt=plistlib.FMT_BINARY if binary else plistlib.FMT_XML)
 
 
