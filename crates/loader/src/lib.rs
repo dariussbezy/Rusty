@@ -95,7 +95,7 @@ extern "C" fn init() {
    #[cfg(target_os = "ios")]
    {
       logging();
-      ios::prefer_phoenix();
+      phoenix_runtime_mobile::force_engine();
       ios::start_with_phoenix();
    }
    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "linux")))]
@@ -608,86 +608,6 @@ mod ios {
 
    unsafe extern "C" {
       fn _dyld_register_func_for_add_image(added: extern "C" fn(*const c_void, isize));
-   }
-
-   type Id = *mut c_void;
-   type Sel = *const c_void;
-
-   #[link(name = "objc")]
-   unsafe extern "C" {
-      fn objc_getClass(name: *const std::ffi::c_char) -> Id;
-      fn sel_registerName(name: *const std::ffi::c_char) -> Sel;
-      fn objc_msgSend();
-      fn objc_autoreleasePoolPush() -> *mut c_void;
-      fn objc_autoreleasePoolPop(pool: *mut c_void);
-   }
-
-   #[link(name = "Foundation", kind = "framework")]
-   unsafe extern "C" {}
-
-   /// Where the app keeps which client it launches, and the value that
-   /// launches Phoenix, as Settings' Phoenix switch writes them.
-   const SUITE: &CStr = c"group.com.hammerandchisel.discord";
-   const KEY: &CStr = c"launch_client";
-   const PHOENIX: &CStr = c"phoenix";
-
-   fn sel(name: &CStr) -> Sel {
-      // SAFETY: a NUL-terminated selector name.
-      unsafe { sel_registerName(name.as_ptr()) }
-   }
-
-   /// An autoreleased `NSString` of `text`.
-   ///
-   /// # Safety
-   ///
-   /// Inside an autorelease pool.
-   unsafe fn ns_string(text: &CStr) -> Id {
-      // SAFETY: `stringWithUTF8String:` takes a NUL-terminated string and
-      // returns an autoreleased object, or nil.
-      unsafe {
-         let send = std::mem::transmute::<unsafe extern "C" fn(), unsafe extern "C" fn(Id, Sel, *const std::ffi::c_char) -> Id>(
-            objc_msgSend,
-         );
-         send(objc_getClass(c"NSString".as_ptr()), sel(c"stringWithUTF8String:"), text.as_ptr())
-      }
-   }
-
-   /// Discord's iOS app launches React Native until Phoenix is picked under
-   /// Settings, and asks again after every install. Picks Phoenix when
-   /// nothing is picked yet, as Android's patched launcher always does, and
-   /// leaves a client the user picked. Runs before the app reads it, both in
-   /// the app group's defaults and in the app's own, where a sideloaded app
-   /// without the group keeps it.
-   pub fn prefer_phoenix() {
-      // SAFETY: each message matches its Foundation declaration, the
-      // receivers are checked before use, and the pool is popped below.
-      unsafe {
-         let pool = objc_autoreleasePoolPush();
-         let class = objc_getClass(c"NSUserDefaults".as_ptr());
-         if !class.is_null() {
-            let id = std::mem::transmute::<unsafe extern "C" fn(), unsafe extern "C" fn(Id, Sel) -> Id>(objc_msgSend);
-            let with_id = std::mem::transmute::<unsafe extern "C" fn(), unsafe extern "C" fn(Id, Sel, Id) -> Id>(objc_msgSend);
-            let set = std::mem::transmute::<unsafe extern "C" fn(), unsafe extern "C" fn(Id, Sel, Id, Id)>(objc_msgSend);
-            let key = ns_string(KEY);
-            let phoenix = ns_string(PHOENIX);
-            let allocated = id(class, sel(c"alloc"));
-            let group = with_id(allocated, sel(c"initWithSuiteName:"), ns_string(SUITE));
-            let standard = id(class, sel(c"standardUserDefaults"));
-            for defaults in [group, standard] {
-               if defaults.is_null() || key.is_null() || phoenix.is_null() {
-                  continue;
-               }
-               if with_id(defaults, sel(c"stringForKey:"), key).is_null() {
-                  set(defaults, sel(c"setObject:forKey:"), phoenix, key);
-                  log::info!("phoenix: picked Phoenix as the client to launch");
-               }
-            }
-            if !group.is_null() {
-               id(group, sel(c"release"));
-            }
-         }
-         objc_autoreleasePoolPop(pool);
-      }
    }
 
    static STARTED: AtomicBool = AtomicBool::new(false);
